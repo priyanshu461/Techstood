@@ -1,0 +1,17 @@
+{
+  "name": "edtech-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Production-grade EdTech monorepo (Expo React Native + Node.js Express + Supabase + 100ms + Bunny.net + Razorpay)",
+  "workspaces": [
+    "backend",
+    "mobile"
+  ],
+  "scripts": {
+    "dev:backend": "npm --workspace=backend run dev",
+    "build:backend": "npm --workspace=backend run build",
+    "typecheck:backend": "npm --workspace=backend run typecheck",
+    "dev:mobile": "npm --workspace=mobile run start",
+    "typecheck:mobile": "npm --workspace=mobile run typecheck"
+  }
+}

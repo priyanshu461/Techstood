@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "TechStood Learning",
+    "slug": "techstood-edtech",
+    "version": "1.0.0",
+    "orientation": "default",
+    "scheme": "techstood",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#D9232D",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.techstood.edtech",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Camera access is needed when you are promoted on stage during a live class.",
+        "NSMicrophoneUsageDescription": "Microphone access is needed when you speak on stage during a live class."
+      }
+    },
+    "android": {
+      "package": "com.techstood.edtech",
+      "adaptiveIcon": {
+        "backgroundColor": "#D9232D"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.INTERNET"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-video",
+      "@livekit/react-native-expo-plugin"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "706b9070-5a87-4ce7-961c-8259d1df726c"
+      }
+    },
+    "owner": "techstood"
+  }
+}

@@ -1,0 +1,118 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { Alert } from 'react-native';
+
+const STORAGE_KEY = 'techstood_downloaded_notes_v1';
+
+export interface DownloadedNoteItem {
+  lessonId: string;
+  courseId: string;
+  courseTitle: string;
+  lessonTitle: string;
+  localUri: string;
+  sizeBytes: number;
+  downloadedAt: string;
+}
+
+const ensureNotesDir = async (): Promise<string> => {
+  const baseDir = FileSystem.documentDirectory;
+  if (!baseDir) {
+    throw new Error('Device document directory is unavailable.');
+  }
+  const notesDir = `${baseDir}notes/`;
+  const info = await FileSystem.getInfoAsync(notesDir);
+  if (!info.exists) {
+    await FileSystem.makeDirectoryAsync(notesDir, { intermediates: true });
+  }
+  return notesDir;
+};
+
+export const getDownloadedNotes = async (): Promise<DownloadedNoteItem[]> => {
+  const raw = await AsyncStorage.getItem(STORAGE_KEY);
+  if (!raw) return [];
+
+  try {
+    const parsed = JSON.parse(raw) as DownloadedNoteItem[];
+    const verified: DownloadedNoteItem[] = [];
+    for (const item of parsed) {
+      const info = await FileSystem.getInfoAsync(item.localUri);
+      if (info.exists) {
+        verified.push(item);
+      }
+    }
+    if (verified.length !== parsed.length) {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(verified));
+    }
+    return verified;
+  } catch {
+    return [];
+  }
+};
+
+export const downloadLessonPdf = async (params: {
+  lessonId: string;
+  courseId: string;
+  courseTitle: string;
+  lessonTitle: string;
+  pdfUrl: string;
+}): Promise<DownloadedNoteItem> => {
+  const notesDir = await ensureNotesDir();
+  const safeId = params.lessonId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const targetUri = `${notesDir}${safeId}.pdf`;
+
+  const result = await FileSystem.downloadAsync(params.pdfUrl, targetUri);
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`Failed to download PDF (HTTP ${result.status})`);
+  }
+
+  const info = await FileSystem.getInfoAsync(result.uri);
+  const sizeBytes = info.exists && 'size' in info ? info.size : 0;
+
+  const entry: DownloadedNoteItem = {
+    lessonId: params.lessonId,
+    courseId: params.courseId,
+    courseTitle: params.courseTitle,
+    lessonTitle: params.lessonTitle,
+    localUri: result.uri,
+    sizeBytes,
+    downloadedAt: new Date().toISOString(),
+  };
+
+  const existing = await getDownloadedNotes();
+  const filtered = existing.filter((item) => item.lessonId !== params.lessonId);
+  const next = [entry, ...filtered];
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+
+  return entry;
+};
+
+export const removeDownloadedNote = async (lessonId: string): Promise<void> => {
+  const existing = await getDownloadedNotes();
+  const target = existing.find((item) => item.lessonId === lessonId);
+  if (target) {
+    await FileSystem.deleteAsync(target.localUri, { idempotent: true });
+  }
+  const remaining = existing.filter((item) => item.lessonId !== lessonId);
+  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
+};
+
+export const openOrSharePdf = async (
+  localUri: string,
+  title?: string,
+): Promise<void> => {
+  const available = await Sharing.isAvailableAsync();
+  if (!available) {
+    Alert.alert(
+      'PDF Saved',
+      `Saved locally at: ${localUri}. System PDF sharing is unavailable on this platform.`,
+    );
+    return;
+  }
+
+  await Sharing.shareAsync(localUri, {
+    mimeType: 'application/pdf',
+    UTI: 'com.adobe.pdf',
+    dialogTitle: title ? `Open ${title}` : 'Open Class Notes PDF',
+  });
+};
