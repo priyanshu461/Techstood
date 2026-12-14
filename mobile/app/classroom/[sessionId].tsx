@@ -4,6 +4,7 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  PermissionsAndroid,
   Platform,
   Pressable,
   Text,
@@ -63,6 +64,18 @@ const ensureLiveKitGlobals = (): boolean => {
     return true;
   } catch {
     return false;
+  }
+};
+
+const requestMediaPermissionsAndroid = async (): Promise<void> => {
+  if (Platform.OS !== 'android') return;
+  const cameraPerm = PermissionsAndroid.PERMISSIONS.CAMERA;
+  const audioPerm = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
+  const perms = [cameraPerm, audioPerm].filter(
+    (p): p is NonNullable<typeof p> => Boolean(p),
+  );
+  if (perms.length > 0) {
+    await PermissionsAndroid.requestMultiple(perms);
   }
 };
 
@@ -127,6 +140,7 @@ export default function ClassroomScreen() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [webrtcReady] = useState(() => ensureLiveKitGlobals());
+  const roomConnectedRef = useRef(false);
 
   // Automatic Teacher & Student Attendance heartbeat (every 30s) and leave timestamp
   useEffect(() => {
@@ -185,6 +199,7 @@ export default function ClassroomScreen() {
     if (!sessionId) return;
     setLoading(true);
     setErrorMsg(null);
+    roomConnectedRef.current = false;
     try {
       const { data: sessionRow, error: sessionErr } = await supabase
         .from('live_sessions')
@@ -225,6 +240,10 @@ export default function ClassroomScreen() {
         return;
       }
 
+      if (lkToken.role === 'teacher' || profile?.role === 'admin') {
+        await requestMediaPermissionsAndroid();
+      }
+
       setTokenData({ ...lkToken, streamProvider: 'livekit' });
     } catch (err) {
       setErrorMsg(
@@ -235,7 +254,7 @@ export default function ClassroomScreen() {
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [profile?.role, sessionId]);
 
   useEffect(() => {
     loadClassroom();
@@ -330,7 +349,23 @@ export default function ClassroomScreen() {
       audio={isTeacherHost}
       video={isTeacherHost}
       options={{ adaptiveStream: true, dynacast: true }}
+      onConnected={() => {
+        roomConnectedRef.current = true;
+      }}
+      onError={(err) => {
+        setErrorMsg(
+          err?.message
+            ? `LiveKit Error: ${err.message}`
+            : 'Unable to connect to LiveKit media server.',
+        );
+      }}
       onDisconnected={() => {
+        if (!roomConnectedRef.current) {
+          setErrorMsg(
+            'LiveKit room disconnected before connecting. Verify LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET on Render.',
+          );
+          return;
+        }
         router.back();
       }}
     >
@@ -674,7 +709,9 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
     if (!prev && canPublish) {
       setHandRaised(false);
       setStageNotice('Teacher brought you ON STAGE! Tap Mic or Camera to speak.');
-      localParticipant.setMicrophoneEnabled(true).catch(() => undefined);
+      requestMediaPermissionsAndroid()
+        .then(() => localParticipant.setMicrophoneEnabled(true))
+        .catch(() => undefined);
     } else if (prev && !canPublish) {
       setStageNotice('You were moved back to Audience mode.');
       localParticipant.setCameraEnabled(false).catch(() => undefined);
