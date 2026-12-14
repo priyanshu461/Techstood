@@ -1,7 +1,7 @@
 import { supabase } from './supabase';
 
 const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000';
+  process.env.EXPO_PUBLIC_API_URL ?? 'https://techstood.onrender.com';
 
 export class ApiError extends Error {
   status: number;

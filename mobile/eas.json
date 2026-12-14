@@ -15,10 +15,22 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_SUPABASE_URL": "https://tijglddlmatjzlyiaaqa.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_ge6g7Qbz4uMaaNRkr9BKEg_0qlDkzpy",
+        "EXPO_PUBLIC_API_URL": "https://techstood.onrender.com",
+        "EXPO_PUBLIC_RAZORPAY_KEY_ID": ""
       }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_SUPABASE_URL": "https://tijglddlmatjzlyiaaqa.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_ge6g7Qbz4uMaaNRkr9BKEg_0qlDkzpy",
+        "EXPO_PUBLIC_API_URL": "https://techstood.onrender.com",
+        "EXPO_PUBLIC_RAZORPAY_KEY_ID": ""
+      }
     }
   },
   "submit": {
