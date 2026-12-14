@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,7 +12,7 @@ import {
 } from 'react-native';
 import { Link } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Eye, EyeOff, Flame, Lock, Mail, Phone } from 'lucide-react-native';
+import { Eye, EyeOff, Lock, Mail, Phone } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
 
 type AuthMode = 'email' | 'phone';
@@ -109,9 +110,11 @@ export default function LoginScreen() {
           {/* Editorial Top Brand Header */}
           <View className="mb-6 items-start">
             <View className="mb-3 flex-row items-center gap-2.5">
-              <View className="h-11 w-11 items-center justify-center rounded-2xl bg-brand-crimson shadow-sm">
-                <Flame color="#FFFFFF" size={24} />
-              </View>
+              <Image
+                source={require('@/assets/icon.png')}
+                className="h-11 w-11 rounded-2xl"
+                resizeMode="cover"
+              />
               <View>
                 <Text className="text-2xl font-extrabold tracking-tight text-brand-ink">
                   TechStood

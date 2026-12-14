@@ -1,8 +1,27 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
-import { BookOpen, FileText, Home, User } from 'lucide-react-native';
+import {
+  BookOpen,
+  FileText,
+  Home,
+  LayoutDashboard,
+  ShieldCheck,
+  User,
+} from 'lucide-react-native';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export default function TabsLayout() {
+  const role = useAuthStore((s) => s.profile?.role ?? 'student');
+
+  const homeTitle =
+    role === 'admin' ? 'Admin' : role === 'teacher' ? 'Studio' : 'Home';
+  const batchesTitle =
+    role === 'admin'
+      ? 'All Courses'
+      : role === 'teacher'
+        ? 'My Courses'
+        : 'My Batches';
+
   return (
     <Tabs
       screenOptions={{
@@ -25,14 +44,21 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Home',
-          tabBarIcon: ({ color, size }) => <Home color={color} size={size} />,
+          title: homeTitle,
+          tabBarIcon: ({ color, size }) =>
+            role === 'admin' ? (
+              <ShieldCheck color={color} size={size} />
+            ) : role === 'teacher' ? (
+              <LayoutDashboard color={color} size={size} />
+            ) : (
+              <Home color={color} size={size} />
+            ),
         }}
       />
       <Tabs.Screen
         name="batches"
         options={{
-          title: 'My Batches',
+          title: batchesTitle,
           tabBarIcon: ({ color, size }) => (
             <BookOpen color={color} size={size} />
           ),

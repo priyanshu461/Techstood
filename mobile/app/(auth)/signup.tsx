@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,43 +12,8 @@ import {
 } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  GraduationCap,
-  Lock,
-  Mail,
-  Phone,
-  ShieldCheck,
-  User,
-  Users,
-} from 'lucide-react-native';
+import { Lock, Mail, Phone, User } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
-import type { UserRole } from '@/types';
-
-const ROLE_OPTIONS: Array<{
-  value: UserRole;
-  label: string;
-  hint: string;
-  icon: typeof GraduationCap;
-}> = [
-  {
-    value: 'student',
-    label: 'Student',
-    hint: 'Buy batches, join live classes & watch VOD',
-    icon: GraduationCap,
-  },
-  {
-    value: 'teacher',
-    label: 'Teacher',
-    hint: 'Create courses, go live & upload lectures',
-    icon: Users,
-  },
-  {
-    value: 'admin',
-    label: 'Admin',
-    hint: 'Manage platform, courses & revenue stats',
-    icon: ShieldCheck,
-  },
-];
 
 export default function SignupScreen() {
   const router = useRouter();
@@ -55,7 +21,6 @@ export default function SignupScreen() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [selectedRole, setSelectedRole] = useState<UserRole>('student');
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -81,7 +46,6 @@ export default function SignupScreen() {
           data: {
             full_name: fullName.trim(),
             phone: phone.trim() || null,
-            role: selectedRole,
           },
         },
       });
@@ -114,17 +78,27 @@ export default function SignupScreen() {
           className="px-5 py-6"
           keyboardShouldPersistTaps="handled"
         >
-          <View className="mb-5">
-            <View className="mb-2 self-start rounded-full bg-brand-saffronSoft px-3 py-1">
-              <Text className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800">
-                Join TechStood
-              </Text>
+          <View className="mb-6">
+            <View className="mb-3 flex-row items-center gap-2.5">
+              <Image
+                source={require('@/assets/icon.png')}
+                className="h-10 w-10 rounded-2xl"
+                resizeMode="cover"
+              />
+              <View>
+                <Text className="text-xl font-extrabold text-brand-ink">
+                  TechStood
+                </Text>
+                <Text className="text-[11px] font-bold uppercase tracking-wider text-brand-crimson">
+                  Student Registration
+                </Text>
+              </View>
             </View>
             <Text className="text-3xl font-extrabold text-brand-ink">
               Create Account
             </Text>
             <Text className="mt-1 text-sm text-brand-muted">
-              Choose a role below to test Student, Teacher, or Admin flows.
+              Sign up to join live batches, recorded lectures, and study notes.
             </Text>
           </View>
 
@@ -144,43 +118,6 @@ export default function SignupScreen() {
                 </Text>
               </View>
             ) : null}
-
-            {/* Role Selection Pills for Testing */}
-            <Text className="mb-2 text-xs font-bold uppercase tracking-wider text-brand-muted">
-              Select Account Role (Testing)
-            </Text>
-            <View className="mb-4 flex-row gap-2">
-              {ROLE_OPTIONS.map((item) => {
-                const Icon = item.icon;
-                const active = selectedRole === item.value;
-                return (
-                  <Pressable
-                    key={item.value}
-                    onPress={() => setSelectedRole(item.value)}
-                    className={`flex-1 items-center rounded-2xl border p-2.5 ${
-                      active
-                        ? 'border-brand-crimson bg-red-50'
-                        : 'border-brand-border bg-slate-50'
-                    }`}
-                  >
-                    <Icon
-                      size={18}
-                      color={active ? '#D9232D' : '#64748B'}
-                    />
-                    <Text
-                      className={`mt-1 text-xs font-extrabold ${
-                        active ? 'text-brand-crimson' : 'text-brand-ink'
-                      }`}
-                    >
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <Text className="mb-4 text-[11px] font-medium text-brand-muted">
-              {ROLE_OPTIONS.find((r) => r.value === selectedRole)?.hint}
-            </Text>
 
             <Text className="mb-1.5 text-xs font-bold uppercase tracking-wider text-brand-muted">
               Full Name
@@ -251,7 +188,7 @@ export default function SignupScreen() {
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text className="text-sm font-extrabold uppercase tracking-wider text-white">
-                  Create {selectedRole} Account
+                  Create Account
                 </Text>
               )}
             </Pressable>

@@ -5,23 +5,34 @@ import type { StageRole } from '../types/index.js';
 let roomServiceClient: RoomServiceClient | null = null;
 
 const getLiveKitHttpUrl = (): string => {
-  if (!env.livekitUrl) {
+  const raw = env.livekitUrl.trim();
+  if (!raw) {
     throw new Error('LIVEKIT_URL must be configured.');
   }
-  return env.livekitUrl
+  return raw
     .replace(/^wss:\/\//i, 'https://')
-    .replace(/^ws:\/\//i, 'http://');
+    .replace(/^ws:\/\//i, 'http://')
+    .replace(/\/+$/, '');
 };
 
+export const isLiveKitConfigured = (): boolean =>
+  Boolean(
+    env.livekitUrl.trim() &&
+      env.livekitApiKey.trim() &&
+      env.livekitApiSecret.trim(),
+  );
+
 export const getRoomServiceClient = (): RoomServiceClient => {
-  if (!env.livekitApiKey || !env.livekitApiSecret) {
-    throw new Error('LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be configured.');
+  if (!isLiveKitConfigured()) {
+    throw new Error(
+      'LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET must be configured.',
+    );
   }
   if (!roomServiceClient) {
     roomServiceClient = new RoomServiceClient(
       getLiveKitHttpUrl(),
-      env.livekitApiKey,
-      env.livekitApiSecret,
+      env.livekitApiKey.trim(),
+      env.livekitApiSecret.trim(),
     );
   }
   return roomServiceClient;
@@ -29,19 +40,28 @@ export const getRoomServiceClient = (): RoomServiceClient => {
 
 /**
  * Creates (or ensures) a LiveKit room for a classroom session.
+ * Gracefully succeeds if the room already exists on LiveKit Cloud.
  */
 export const createLiveKitRoom = async (roomName: string) => {
   const client = getRoomServiceClient();
-  return client.createRoom({
-    name: roomName,
-    emptyTimeout: 60 * 30,
-    maxParticipants: 10000,
-  });
+  try {
+    return await client.createRoom({
+      name: roomName,
+      emptyTimeout: 60 * 30,
+      maxParticipants: 10000,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (msg.includes('already exists') || msg.includes('exists')) {
+      return { name: roomName };
+    }
+    throw err;
+  }
 };
 
 /**
  * Generates a LiveKit room JWT with role-scoped permissions:
- * - `viewer`: canPublish: false, canSubscribe: true, canPublishData: true (for chat/raise hand)
+ * - `viewer`: canPublish: false, canSubscribe: true, canPublishData: true
  * - `speaker`: canPublish: true, canSubscribe: true, canPublishData: true
  * - `teacher`: canPublish: true, canSubscribe: true, canPublishData: true, roomAdmin: true
  */
@@ -51,16 +71,22 @@ export const generateLiveKitToken = async (params: {
   name: string;
   role: StageRole;
 }): Promise<string> => {
-  if (!env.livekitApiKey || !env.livekitApiSecret) {
-    throw new Error('LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be configured.');
+  if (!env.livekitApiKey.trim() || !env.livekitApiSecret.trim()) {
+    throw new Error(
+      'LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be configured.',
+    );
   }
 
-  const token = new AccessToken(env.livekitApiKey, env.livekitApiSecret, {
-    identity: params.identity,
-    name: params.name,
-    ttl: '4h',
-    metadata: JSON.stringify({ role: params.role }),
-  });
+  const token = new AccessToken(
+    env.livekitApiKey.trim(),
+    env.livekitApiSecret.trim(),
+    {
+      identity: params.identity,
+      name: params.name,
+      ttl: '4h',
+      metadata: JSON.stringify({ role: params.role }),
+    },
+  );
 
   const canPublish = params.role === 'teacher' || params.role === 'speaker';
 
@@ -98,4 +124,3 @@ export const updateStageParticipantRole = async (params: {
     },
   });
 };
-

@@ -2,16 +2,22 @@
   "name": "edtech-platform",
   "version": "1.0.0",
   "private": true,
-  "description": "Production-grade EdTech monorepo (Expo React Native + Node.js Express + Supabase + 100ms + Bunny.net + Razorpay)",
+  "description": "Production-grade EdTech monorepo (Expo React Native + Node.js Express + Supabase + LiveKit + Stealth YouTube + Razorpay)",
   "workspaces": [
     "backend",
     "mobile"
   ],
+  "overrides": {
+    "livekit-client": "2.5.9"
+  },
   "scripts": {
     "dev:backend": "npm --workspace=backend run dev",
     "build:backend": "npm --workspace=backend run build",
     "typecheck:backend": "npm --workspace=backend run typecheck",
     "dev:mobile": "npm --workspace=mobile run start",
-    "typecheck:mobile": "npm --workspace=mobile run typecheck"
+    "typecheck:mobile": "npm --workspace=mobile run typecheck",
+    "build:android:dev": "npm --workspace=mobile exec -- eas-cli build --platform android --profile development",
+    "build:android:preview": "npm --workspace=mobile exec -- eas-cli build --platform android --profile preview",
+    "build:android:prod": "npm --workspace=mobile exec -- eas-cli build --platform android --profile production"
   }
 }

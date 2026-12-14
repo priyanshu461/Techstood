@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   Switch,
@@ -10,56 +11,187 @@ import {
   View,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
-  BookPlus,
+  CalendarCheck,
+  ClipboardCheck,
   FileText,
+  Megaphone,
+  PlusCircle,
   Radio,
+  StopCircle,
+  Trash2,
   Upload,
+  Users,
   Video,
+  X,
 } from 'lucide-react-native';
 import { api } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
+import { extractYouTubeVideoId } from '@/lib/youtube';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { Course, LiveSession } from '@/types';
+import type {
+  Course,
+  LiveSession,
+  MockQuestion,
+  MockTest,
+  RecordedLesson,
+  SessionAttendance,
+  StreamProvider,
+  VideoProvider,
+} from '@/types';
 
-type StudioTab = 'batch' | 'live' | 'vod';
+type StudioTab = 'live' | 'vod' | 'tests' | 'notices';
 
 export default function TeacherStudioScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string; courseId?: string }>();
   const profile = useAuthStore((s) => s.profile);
-  const [tab, setTab] = useState<StudioTab>('batch');
 
-  const [myCourses, setMyCourses] = useState<Course[]>([]);
+  const initialTab: StudioTab =
+    params.tab === 'vod' || params.tab === 'tests' || params.tab === 'notices'
+      ? params.tab
+      : 'live';
+  const [tab, setTab] = useState<StudioTab>(initialTab);
+
+  useEffect(() => {
+    if (
+      params.tab === 'live' ||
+      params.tab === 'vod' ||
+      params.tab === 'tests' ||
+      params.tab === 'notices'
+    ) {
+      setTab(params.tab);
+    }
+  }, [params.tab]);
+
+  const [assignedCourses, setAssignedCourses] = useState<Course[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>(
+    params.courseId ?? '',
+  );
   const [mySessions, setMySessions] = useState<LiveSession[]>([]);
-  const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [courseLessons, setCourseLessons] = useState<RecordedLesson[]>([]);
+  const [courseTests, setCourseTests] = useState<MockTest[]>([]);
+  const [selectedTestId, setSelectedTestId] = useState<string>('');
+  const [testQuestions, setTestQuestions] = useState<MockQuestion[]>([]);
   const [loadingCourses, setLoadingCourses] = useState(true);
 
-  // Batch creation state
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [price, setPrice] = useState('999');
-  const [thumbnailUrl, setThumbnailUrl] = useState('');
-  const [publishNow, setPublishNow] = useState(true);
-  const [savingBatch, setSavingBatch] = useState(false);
-
-  // Live session creation state
+  // Live session state
   const [sessionTitle, setSessionTitle] = useState('');
-  const [scheduleOffsetMins, setScheduleOffsetMins] = useState<'0' | '60' | '1440'>('0');
+  const [streamProvider, setStreamProvider] =
+    useState<StreamProvider>('livekit');
+  const [liveYoutubeInput, setLiveYoutubeInput] = useState('');
+  const [scheduleOffsetMins, setScheduleOffsetMins] = useState<
+    '0' | '60' | '1440'
+  >('0');
   const [savingSession, setSavingSession] = useState(false);
-  const [startingSessionId, setStartingSessionId] = useState<string | null>(null);
+  const [busySessionId, setBusySessionId] = useState<string | null>(null);
 
-  // VOD upload state
+  // Attendance modal state
+  const [attendanceModalSession, setAttendanceModalSession] =
+    useState<LiveSession | null>(null);
+  const [attendanceRows, setAttendanceRows] = useState<SessionAttendance[]>([]);
+  const [loadingAttendance, setLoadingAttendance] = useState(false);
+
+  // VOD state (Supabase MP4 OR Stealth YouTube + Free Demo flag)
+  const [subject, setSubject] = useState('General');
+  const [chapter, setChapter] = useState('');
   const [lessonTitle, setLessonTitle] = useState('');
-  const [durationMins, setDurationMins] = useState('45');
-  const [pickedVideo, setPickedVideo] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
-  const [pickedPdf, setPickedPdf] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [durationMins, setDurationMins] = useState('30');
+  const [videoProvider, setVideoProvider] =
+    useState<VideoProvider>('youtube');
+  const [vodYoutubeInput, setVodYoutubeInput] = useState('');
+  const [isFreeDemo, setIsFreeDemo] = useState(false);
+  const [pickedVideo, setPickedVideo] =
+    useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [pickedPdf, setPickedPdf] =
+    useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [manualVideoPath, setManualVideoPath] = useState('');
   const [uploadingVod, setUploadingVod] = useState(false);
 
+  // Mock Test creation + MCQ question builder state
+  const [testTitle, setTestTitle] = useState('');
+  const [testDesc, setTestDesc] = useState('');
+  const [testDuration, setTestDuration] = useState('30');
+  const [testPosMarks, setTestPosMarks] = useState('4');
+  const [testNegMarks, setTestNegMarks] = useState('1');
+  const [savingTest, setSavingTest] = useState(false);
+
+  const [qText, setQText] = useState('');
+  const [optA, setOptA] = useState('');
+  const [optB, setOptB] = useState('');
+  const [optC, setOptC] = useState('');
+  const [optD, setOptD] = useState('');
+  const [correctOpt, setCorrectOpt] = useState<'A' | 'B' | 'C' | 'D'>('A');
+  const [qExplanation, setQExplanation] = useState('');
+  const [savingQuestion, setSavingQuestion] = useState(false);
+
+  // Batch Announcement quick publisher
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeBody, setNoticeBody] = useState('');
+  const [postingNotice, setPostingNotice] = useState(false);
+
   const isAllowed = profile?.role === 'teacher' || profile?.role === 'admin';
+
+  const loadSelectedTestQuestions = useCallback(async (testId: string) => {
+    if (!testId) {
+      setTestQuestions([]);
+      return;
+    }
+    const { data } = await supabase
+      .from('mock_questions')
+      .select('*')
+      .eq('test_id', testId)
+      .order('order_index', { ascending: true });
+    setTestQuestions((data as MockQuestion[]) ?? []);
+  }, []);
+
+  const loadSelectedCourseContent = useCallback(
+    async (courseId: string) => {
+      if (!courseId) {
+        setMySessions([]);
+        setCourseLessons([]);
+        setCourseTests([]);
+        setSelectedTestId('');
+        return;
+      }
+
+      const [{ data: sessionsData }, { data: lessonsData }, { data: testsData }] =
+        await Promise.all([
+          supabase
+            .from('live_sessions')
+            .select('*')
+            .eq('course_id', courseId)
+            .order('scheduled_at', { ascending: false })
+            .limit(25),
+          supabase
+            .from('recorded_lessons')
+            .select('*')
+            .eq('course_id', courseId)
+            .order('order_index', { ascending: true }),
+          supabase
+            .from('mock_tests')
+            .select('*')
+            .eq('course_id', courseId)
+            .order('created_at', { ascending: false }),
+        ]);
+
+      const tests = (testsData as MockTest[]) ?? [];
+      setMySessions((sessionsData as LiveSession[]) ?? []);
+      setCourseLessons((lessonsData as RecordedLesson[]) ?? []);
+      setCourseTests(tests);
+
+      const nextTestId =
+        selectedTestId && tests.some((t) => t.id === selectedTestId)
+          ? selectedTestId
+          : (tests[0]?.id ?? '');
+      setSelectedTestId(nextTestId);
+      await loadSelectedTestQuestions(nextTestId);
+    },
+    [loadSelectedTestQuestions, selectedTestId],
+  );
 
   const loadTeacherData = useCallback(async () => {
     if (!profile?.id || !isAllowed) {
@@ -68,53 +200,90 @@ export default function TeacherStudioScreen() {
     }
 
     try {
-      const courseQuery = supabase
-        .from('courses')
-        .select('*')
-        .order('created_at', { ascending: false });
+      let list: Course[] = [];
 
-      if (profile.role === 'teacher') {
-        courseQuery.eq('teacher_id', profile.id);
-      }
-
-      const { data: coursesData } = await courseQuery;
-      const list = (coursesData as Course[]) ?? [];
-      setMyCourses(list);
-
-      if (list.length > 0 && !selectedCourseId) {
-        setSelectedCourseId(list[0]!.id);
-      }
-
-      if (list.length > 0) {
-        const { data: sessionsData } = await supabase
-          .from('live_sessions')
+      if (profile.role === 'admin') {
+        const { data } = await supabase
+          .from('courses')
           .select('*')
-          .in(
-            'course_id',
-            list.map((c) => c.id),
-          )
-          .order('scheduled_at', { ascending: false })
-          .limit(10);
+          .order('created_at', { ascending: false });
+        list = (data as Course[]) ?? [];
+      } else {
+        const [{ data: leadCourses }, { data: coRows }] = await Promise.all([
+          supabase
+            .from('courses')
+            .select('*')
+            .eq('teacher_id', profile.id)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('course_teachers')
+            .select('course:courses(*)')
+            .eq('teacher_id', profile.id),
+        ]);
 
-        setMySessions((sessionsData as LiveSession[]) ?? []);
+        const byId = new Map<string, Course>();
+        for (const c of (leadCourses as Course[]) ?? []) {
+          byId.set(c.id, c);
+        }
+        for (const row of (coRows as unknown as Array<{ course: Course | null }>) ??
+          []) {
+          if (row.course) {
+            byId.set(row.course.id, row.course);
+          }
+        }
+        list = Array.from(byId.values());
       }
+
+      setAssignedCourses(list);
+
+      const preferredId =
+        params.courseId && list.some((c) => c.id === params.courseId)
+          ? params.courseId
+          : selectedCourseId && list.some((c) => c.id === selectedCourseId)
+            ? selectedCourseId
+            : (list[0]?.id ?? '');
+
+      if (preferredId !== selectedCourseId) {
+        setSelectedCourseId(preferredId);
+      }
+
+      await loadSelectedCourseContent(preferredId);
     } finally {
       setLoadingCourses(false);
     }
-  }, [isAllowed, profile?.id, profile?.role, selectedCourseId]);
+  }, [
+    isAllowed,
+    loadSelectedCourseContent,
+    params.courseId,
+    profile?.id,
+    profile?.role,
+    selectedCourseId,
+  ]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadTeacherData();
+    }, [loadTeacherData]),
+  );
 
   useEffect(() => {
-    loadTeacherData();
-  }, [loadTeacherData]);
+    if (selectedCourseId) {
+      loadSelectedCourseContent(selectedCourseId);
+    }
+  }, [loadSelectedCourseContent, selectedCourseId]);
+
+  useEffect(() => {
+    loadSelectedTestQuestions(selectedTestId);
+  }, [loadSelectedTestQuestions, selectedTestId]);
 
   if (!isAllowed) {
     return (
       <SafeAreaView className="flex-1 items-center justify-center bg-brand-paper p-6">
         <Text className="text-lg font-extrabold text-brand-ink">
-          Teacher / Admin Access Required
+          Faculty Access Required
         </Text>
         <Text className="mt-1 text-center text-xs text-brand-muted">
-          Switch your testing role to Teacher or Admin in Profile to open Studio.
+          Only teachers assigned to batches can access the Teaching Studio.
         </Text>
         <Pressable
           onPress={() => router.back()}
@@ -126,57 +295,23 @@ export default function TeacherStudioScreen() {
     );
   }
 
-  const handleCreateBatch = async () => {
-    if (!title.trim()) {
-      Alert.alert('Missing Title', 'Enter a batch title.');
-      return;
-    }
-
-    const numericPrice = Number(price);
-    if (Number.isNaN(numericPrice) || numericPrice < 0) {
-      Alert.alert('Invalid Price', 'Enter a valid numeric price (0 or more).');
-      return;
-    }
-
-    setSavingBatch(true);
-    try {
-      const { data, error } = await supabase
-        .from('courses')
-        .insert({
-          title: title.trim(),
-          description: description.trim() || null,
-          price: numericPrice,
-          thumbnail_url: thumbnailUrl.trim() || null,
-          teacher_id: profile!.id,
-          is_published: publishNow,
-        })
-        .select('*')
-        .single<Course>();
-
-      if (error || !data) {
-        Alert.alert('Error', error?.message ?? 'Could not create batch.');
-        return;
-      }
-
-      setMyCourses((prev) => [data, ...prev]);
-      setSelectedCourseId(data.id);
-      setTitle('');
-      setDescription('');
-      setThumbnailUrl('');
-      Alert.alert('Batch Created', `"${data.title}" is ready!`);
-      setTab('live');
-    } finally {
-      setSavingBatch(false);
-    }
-  };
+  const parsedLiveYtId = extractYouTubeVideoId(liveYoutubeInput);
+  const parsedVodYtId = extractYouTubeVideoId(vodYoutubeInput);
 
   const handleCreateSession = async () => {
     if (!selectedCourseId) {
-      Alert.alert('No Batch', 'Create or select a batch first.');
+      Alert.alert('No Assigned Batch', 'Ask an Admin to assign you a batch.');
       return;
     }
     if (!sessionTitle.trim()) {
       Alert.alert('Missing Title', 'Enter a live session title.');
+      return;
+    }
+    if (streamProvider === 'youtube' && !parsedLiveYtId) {
+      Alert.alert(
+        'Invalid YouTube URL',
+        'Paste a valid Unlisted YouTube Live URL or 11-character video ID.',
+      );
       return;
     }
 
@@ -191,6 +326,8 @@ export default function TeacherStudioScreen() {
         .insert({
           course_id: selectedCourseId,
           title: sessionTitle.trim(),
+          stream_provider: streamProvider,
+          youtube_video_id: streamProvider === 'youtube' ? parsedLiveYtId : null,
           scheduled_at: scheduledAt,
           status: 'scheduled',
         })
@@ -204,31 +341,82 @@ export default function TeacherStudioScreen() {
 
       setMySessions((prev) => [data, ...prev]);
       setSessionTitle('');
-      Alert.alert('Session Scheduled', 'Tap "Go Live Now" when ready to start.');
+      setLiveYoutubeInput('');
+      Alert.alert(
+        'Live Class Scheduled',
+        'Tap "Go Live Now" when ready to start teaching.',
+      );
     } finally {
       setSavingSession(false);
     }
   };
 
   const handleGoLive = async (session: LiveSession) => {
-    setStartingSessionId(session.id);
+    setBusySessionId(session.id);
     try {
-      await api.post('/api/livekit/rooms', { sessionId: session.id });
+      const roomRes = await api.post<{ roomName?: string }>(
+        '/api/livekit/rooms',
+        { sessionId: session.id },
+      );
       setMySessions((prev) =>
         prev.map((s) =>
-          s.id === session.id ? { ...s, status: 'live' } : s,
+          s.id === session.id
+            ? {
+                ...s,
+                status: 'live',
+                livekit_room_name: roomRes.roomName ?? s.livekit_room_name,
+              }
+            : s,
         ),
       );
       router.push(`/classroom/${session.id}`);
     } catch (err) {
       Alert.alert(
-        'Room Error',
+        'Live Room Error',
         err instanceof Error
           ? err.message
-          : 'Could not start LiveKit room. Check backend server.',
+          : 'Could not start live room. Ensure backend is running.',
       );
     } finally {
-      setStartingSessionId(null);
+      setBusySessionId(null);
+    }
+  };
+
+  const handleEndSession = async (session: LiveSession) => {
+    setBusySessionId(session.id);
+    try {
+      await api.post('/api/livekit/rooms/end', { sessionId: session.id });
+      setMySessions((prev) =>
+        prev.map((s) =>
+          s.id === session.id ? { ...s, status: 'ended' } : s,
+        ),
+      );
+      Alert.alert('Class Ended', `"${session.title}" marked as completed.`);
+    } catch (err) {
+      Alert.alert(
+        'Error',
+        err instanceof Error ? err.message : 'Unable to end session.',
+      );
+    } finally {
+      setBusySessionId(null);
+    }
+  };
+
+  const handleOpenAttendance = async (session: LiveSession) => {
+    setAttendanceModalSession(session);
+    setLoadingAttendance(true);
+    try {
+      const { data } = await supabase
+        .from('session_attendance')
+        .select(
+          'id, session_id, course_id, user_id, role, joined_at, last_seen_at, left_at, duration_seconds, status, user:profiles!session_attendance_user_id_fkey(full_name, email, role)',
+        )
+        .eq('session_id', session.id)
+        .order('joined_at', { ascending: true });
+
+      setAttendanceRows((data as unknown as SessionAttendance[]) ?? []);
+    } finally {
+      setLoadingAttendance(false);
     }
   };
 
@@ -254,49 +442,61 @@ export default function TeacherStudioScreen() {
 
   const handleUploadLesson = async () => {
     if (!selectedCourseId) {
-      Alert.alert('No Batch', 'Select a batch first.');
+      Alert.alert('No Batch', 'Select an assigned batch first.');
       return;
     }
     if (!lessonTitle.trim()) {
       Alert.alert('Missing Title', 'Enter a lesson title.');
       return;
     }
-    if (!pickedVideo && !manualVideoPath.trim()) {
+
+    if (videoProvider === 'youtube') {
+      if (!parsedVodYtId) {
+        Alert.alert(
+          'Invalid YouTube URL',
+          'Paste a valid Unlisted YouTube Video URL or 11-character Video ID.',
+        );
+        return;
+      }
+    } else if (!pickedVideo && !manualVideoPath.trim()) {
       Alert.alert(
         'Video Required',
-        'Pick an MP4 video from device or enter a Supabase Storage path / MP4 URL.',
+        'Pick an MP4 video from your device or enter a valid Supabase Storage path / URL.',
       );
       return;
     }
 
     setUploadingVod(true);
     try {
-      let videoStoragePath = manualVideoPath.trim();
+      let videoStoragePath = '';
 
-      if (pickedVideo) {
-        const uploadMeta = await api.post<{
-          storagePath: string;
-          signedUrl: string;
-        }>('/api/videos/upload-url', {
-          courseId: selectedCourseId,
-          fileName: pickedVideo.name || 'lecture.mp4',
-        });
+      if (videoProvider === 'supabase') {
+        videoStoragePath = manualVideoPath.trim();
+        if (pickedVideo) {
+          const uploadMeta = await api.post<{
+            storagePath: string;
+            signedUrl: string;
+          }>('/api/videos/upload-url', {
+            courseId: selectedCourseId,
+            fileName: pickedVideo.name || 'lecture.mp4',
+          });
 
-        const fileResp = await fetch(pickedVideo.uri);
-        const blob = await fileResp.blob();
+          const fileResp = await fetch(pickedVideo.uri);
+          const blob = await fileResp.blob();
 
-        const uploadResp = await fetch(uploadMeta.signedUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': pickedVideo.mimeType || 'video/mp4',
-          },
-          body: blob,
-        });
+          const uploadResp = await fetch(uploadMeta.signedUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': pickedVideo.mimeType || 'video/mp4',
+            },
+            body: blob,
+          });
 
-        if (!uploadResp.ok) {
-          throw new Error(`Video upload failed (${uploadResp.status})`);
+          if (!uploadResp.ok) {
+            throw new Error(`Video upload failed (${uploadResp.status})`);
+          }
+          videoStoragePath = uploadMeta.storagePath;
         }
-        videoStoragePath = uploadMeta.storagePath;
       }
 
       let pdfStoragePath: string | null = null;
@@ -321,29 +521,43 @@ export default function TeacherStudioScreen() {
         pdfStoragePath = targetPath;
       }
 
-      const durationSeconds = Math.max(0, Math.round(Number(durationMins || 0) * 60));
-      const { error: insertErr } = await supabase
+      const durationSeconds = Math.max(
+        0,
+        Math.round(Number(durationMins || 0) * 60),
+      );
+      const { data: createdLesson, error: insertErr } = await supabase
         .from('recorded_lessons')
         .insert({
           course_id: selectedCourseId,
           title: lessonTitle.trim(),
+          subject: subject.trim() || 'General',
+          chapter: chapter.trim(),
+          video_provider: videoProvider,
+          youtube_video_id: videoProvider === 'youtube' ? parsedVodYtId : null,
           video_storage_path: videoStoragePath,
+          is_free_demo: isFreeDemo,
           duration: durationSeconds,
           pdf_notes_url: pdfStoragePath,
-          order_index: 1,
-        });
+          order_index: courseLessons.length + 1,
+        })
+        .select('*')
+        .single<RecordedLesson>();
 
-      if (insertErr) {
-        throw insertErr;
+      if (insertErr || !createdLesson) {
+        throw insertErr ?? new Error('Unable to save recorded lesson.');
       }
 
+      setCourseLessons((prev) => [...prev, createdLesson]);
       setLessonTitle('');
+      setChapter('');
+      setVodYoutubeInput('');
       setPickedVideo(null);
       setPickedPdf(null);
       setManualVideoPath('');
+      setIsFreeDemo(false);
       Alert.alert(
-        'Lesson Uploaded',
-        'Recorded lecture & PDF notes saved to Supabase Storage.',
+        'Lecture Published!',
+        'Saved to batch and enrolled students notified.',
       );
     } catch (err) {
       Alert.alert(
@@ -352,6 +566,167 @@ export default function TeacherStudioScreen() {
       );
     } finally {
       setUploadingVod(false);
+    }
+  };
+
+  const handleDeleteLesson = async (lesson: RecordedLesson) => {
+    const { error } = await supabase
+      .from('recorded_lessons')
+      .delete()
+      .eq('id', lesson.id);
+
+    if (error) {
+      Alert.alert('Delete Error', error.message);
+      return;
+    }
+
+    setCourseLessons((prev) => prev.filter((l) => l.id !== lesson.id));
+  };
+
+  const handleToggleFreeDemo = async (lesson: RecordedLesson) => {
+    const nextDemo = !lesson.is_free_demo;
+    const { error } = await supabase
+      .from('recorded_lessons')
+      .update({ is_free_demo: nextDemo })
+      .eq('id', lesson.id);
+
+    if (error) {
+      Alert.alert('Update Error', error.message);
+      return;
+    }
+
+    setCourseLessons((prev) =>
+      prev.map((l) =>
+        l.id === lesson.id ? { ...l, is_free_demo: nextDemo } : l,
+      ),
+    );
+  };
+
+  // Mock Test Builders
+  const handleCreateMockTest = async () => {
+    if (!selectedCourseId || !profile?.id) return;
+    if (!testTitle.trim()) {
+      Alert.alert('Missing Title', 'Enter a mock test title.');
+      return;
+    }
+
+    setSavingTest(true);
+    try {
+      const { data, error } = await supabase
+        .from('mock_tests')
+        .insert({
+          course_id: selectedCourseId,
+          title: testTitle.trim(),
+          description: testDesc.trim(),
+          duration_minutes: Math.max(1, Number(testDuration) || 30),
+          positive_marks: Math.max(0.5, Number(testPosMarks) || 4),
+          negative_marks: Math.max(0, Number(testNegMarks) || 0),
+          is_published: true,
+          created_by: profile.id,
+        })
+        .select('*')
+        .single<MockTest>();
+
+      if (error || !data) {
+        Alert.alert('Error', error?.message ?? 'Could not create test.');
+        return;
+      }
+
+      setCourseTests((prev) => [data, ...prev]);
+      setSelectedTestId(data.id);
+      setTestTitle('');
+      setTestDesc('');
+      Alert.alert(
+        'Mock Test Created',
+        'Add MCQ questions below. Students have been notified!',
+      );
+    } finally {
+      setSavingTest(false);
+    }
+  };
+
+  const handleAddQuestion = async () => {
+    if (!selectedTestId) {
+      Alert.alert('Select Test', 'Create or select a mock test first.');
+      return;
+    }
+    if (
+      !qText.trim() ||
+      !optA.trim() ||
+      !optB.trim() ||
+      !optC.trim() ||
+      !optD.trim()
+    ) {
+      Alert.alert(
+        'Incomplete Question',
+        'Fill in the question text and all 4 options (A, B, C, D).',
+      );
+      return;
+    }
+
+    setSavingQuestion(true);
+    try {
+      const { data, error } = await supabase
+        .from('mock_questions')
+        .insert({
+          test_id: selectedTestId,
+          question_text: qText.trim(),
+          options_json: [
+            { id: 'A', label: optA.trim() },
+            { id: 'B', label: optB.trim() },
+            { id: 'C', label: optC.trim() },
+            { id: 'D', label: optD.trim() },
+          ],
+          correct_option: correctOpt,
+          explanation: qExplanation.trim(),
+          order_index: testQuestions.length + 1,
+        })
+        .select('*')
+        .single<MockQuestion>();
+
+      if (error || !data) {
+        Alert.alert('Error', error?.message ?? 'Failed to add question.');
+        return;
+      }
+
+      setTestQuestions((prev) => [...prev, data]);
+      setQText('');
+      setOptA('');
+      setOptB('');
+      setOptC('');
+      setOptD('');
+      setQExplanation('');
+    } finally {
+      setSavingQuestion(false);
+    }
+  };
+
+  const handlePostNotice = async () => {
+    if (!selectedCourseId || !profile?.id) return;
+    if (!noticeTitle.trim() || !noticeBody.trim()) {
+      Alert.alert('Missing Fields', 'Enter announcement title and details.');
+      return;
+    }
+
+    setPostingNotice(true);
+    try {
+      const { error } = await supabase.from('course_announcements').insert({
+        course_id: selectedCourseId,
+        author_id: profile.id,
+        title: noticeTitle.trim(),
+        body: noticeBody.trim(),
+      });
+
+      if (error) {
+        Alert.alert('Error', error.message);
+        return;
+      }
+
+      setNoticeTitle('');
+      setNoticeBody('');
+      Alert.alert('Published!', 'All batch students received a notification.');
+    } finally {
+      setPostingNotice(false);
     }
   };
 
@@ -367,21 +742,27 @@ export default function TeacherStudioScreen() {
         </Pressable>
         <View>
           <Text className="text-lg font-extrabold text-brand-ink">
-            Teacher Studio
+            Faculty Studio
           </Text>
           <Text className="text-[11px] font-semibold text-brand-muted">
-            Create Batches • LiveKit Rooms • Supabase VOD
+            Live Streams • Stealth VOD • Mock Tests • Notices
           </Text>
         </View>
       </View>
 
       {/* Studio Tabs */}
-      <View className="flex-row gap-2 border-b border-brand-border bg-white px-4 py-2.5">
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        className="max-h-14 border-b border-brand-border bg-white"
+        contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8, gap: 8 }}
+      >
         {(
           [
-            { id: 'batch', label: '1. New Batch', icon: BookPlus },
-            { id: 'live', label: '2. Live Class', icon: Radio },
-            { id: 'vod', label: '3. Upload VOD', icon: Video },
+            { id: 'live', label: '1. Live Classes', icon: Radio },
+            { id: 'vod', label: '2. Lectures & PDFs', icon: Video },
+            { id: 'tests', label: '3. Mock Tests', icon: ClipboardCheck },
+            { id: 'notices', label: '4. Notices', icon: Megaphone },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -390,7 +771,7 @@ export default function TeacherStudioScreen() {
             <Pressable
               key={item.id}
               onPress={() => setTab(item.id)}
-              className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-xl py-2.5 ${
+              className={`flex-row items-center gap-1.5 rounded-xl px-3.5 py-2 ${
                 active ? 'bg-brand-crimson' : 'bg-slate-100'
               }`}
             >
@@ -405,164 +786,138 @@ export default function TeacherStudioScreen() {
             </Pressable>
           );
         })}
-      </View>
+      </ScrollView>
 
       <ScrollView
         className="flex-1"
         contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Batch Selector for Live / VOD Tabs */}
-        {tab !== 'batch' ? (
-          <View className="mb-4 rounded-2xl border border-brand-border bg-white p-4">
-            <Text className="mb-2 text-xs font-bold uppercase tracking-wider text-brand-muted">
-              Select Target Batch
+        {/* Assigned Batch Selector */}
+        <View className="mb-4 rounded-2xl border border-brand-border bg-white p-4">
+          <Text className="mb-2 text-xs font-bold uppercase tracking-wider text-brand-muted">
+            Your Assigned Batch
+          </Text>
+          {loadingCourses ? (
+            <ActivityIndicator color="#D9232D" />
+          ) : assignedCourses.length === 0 ? (
+            <Text className="text-xs text-brand-muted">
+              No batches assigned to you yet. Contact your Admin to assign a
+              batch.
             </Text>
-            {loadingCourses ? (
-              <ActivityIndicator color="#D9232D" />
-            ) : myCourses.length === 0 ? (
-              <Text className="text-xs text-brand-muted">
-                No batches found. Create a batch first in Tab 1.
-              </Text>
-            ) : (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: 8 }}
-              >
-                {myCourses.map((course) => {
-                  const selected = course.id === selectedCourseId;
-                  return (
-                    <Pressable
-                      key={course.id}
-                      onPress={() => setSelectedCourseId(course.id)}
-                      className={`rounded-xl border px-3.5 py-2 ${
-                        selected
-                          ? 'border-brand-crimson bg-red-50'
-                          : 'border-brand-border bg-slate-50'
+          ) : (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 8 }}
+            >
+              {assignedCourses.map((course) => {
+                const selected = course.id === selectedCourseId;
+                return (
+                  <Pressable
+                    key={course.id}
+                    onPress={() => setSelectedCourseId(course.id)}
+                    className={`rounded-xl border px-3.5 py-2 ${
+                      selected
+                        ? 'border-brand-crimson bg-red-50'
+                        : 'border-brand-border bg-slate-50'
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-extrabold ${
+                        selected ? 'text-brand-crimson' : 'text-brand-ink'
                       }`}
                     >
-                      <Text
-                        className={`text-xs font-extrabold ${
-                          selected ? 'text-brand-crimson' : 'text-brand-ink'
-                        }`}
-                      >
-                        {course.title}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
-          </View>
-        ) : null}
+                      {course.title}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
 
-        {tab === 'batch' ? (
-          <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
-            <Text className="text-base font-extrabold text-brand-ink">
-              Create New Course Batch
-            </Text>
-
-            <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
-              Batch Title
-            </Text>
-            <TextInput
-              className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
-              placeholder="e.g. SSC CGL 2026 Foundation Batch (Hindi + English)"
-              placeholderTextColor="#94A3B8"
-              value={title}
-              onChangeText={setTitle}
-            />
-
-            <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
-              Description
-            </Text>
-            <TextInput
-              className="h-24 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
-              placeholder="Daily live classes, bilingual PDF notes & test series..."
-              placeholderTextColor="#94A3B8"
-              multiline
-              textAlignVertical="top"
-              value={description}
-              onChangeText={setDescription}
-            />
-
-            <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
-              Fee in INR (₹)
-            </Text>
-            <TextInput
-              className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-bold text-brand-ink"
-              placeholder="999"
-              placeholderTextColor="#94A3B8"
-              keyboardType="numeric"
-              value={price}
-              onChangeText={setPrice}
-            />
-
-            <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
-              Thumbnail URL (Optional)
-            </Text>
-            <TextInput
-              className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
-              placeholder="https://..."
-              placeholderTextColor="#94A3B8"
-              autoCapitalize="none"
-              value={thumbnailUrl}
-              onChangeText={setThumbnailUrl}
-            />
-
-            <View className="mt-4 flex-row items-center justify-between rounded-2xl bg-slate-50 px-4 py-3">
-              <View className="flex-1 pr-3">
-                <Text className="text-sm font-bold text-brand-ink">
-                  Publish Immediately
-                </Text>
-                <Text className="text-[11px] text-brand-muted">
-                  Visible to all students on Home Marketplace
-                </Text>
-              </View>
-              <Switch
-                value={publishNow}
-                onValueChange={setPublishNow}
-                trackColor={{ false: '#CBD5E1', true: '#D9232D' }}
-              />
-            </View>
-
-            <Pressable
-              disabled={savingBatch}
-              onPress={handleCreateBatch}
-              className="mt-5 items-center justify-center rounded-2xl bg-brand-crimson py-4"
-            >
-              {savingBatch ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text className="text-sm font-extrabold uppercase tracking-wider text-white">
-                  Create Batch
-                </Text>
-              )}
-            </Pressable>
-          </View>
-        ) : null}
-
-        {tab === 'live' ? (
+        {assignedCourses.length === 0 ? null : tab === 'live' ? (
           <>
             <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
               <Text className="text-base font-extrabold text-brand-ink">
-                Schedule LiveKit Classroom
+                Schedule Live Class
               </Text>
+
+              <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
+                Stream Provider
+              </Text>
+              <View className="flex-row gap-2">
+                {(
+                  [
+                    { id: 'livekit', label: 'LiveKit Interactive' },
+                    { id: 'youtube', label: 'Stealth YouTube Live' },
+                  ] as const
+                ).map((p) => (
+                  <Pressable
+                    key={p.id}
+                    onPress={() => setStreamProvider(p.id)}
+                    className={`flex-1 items-center rounded-xl border py-2.5 ${
+                      streamProvider === p.id
+                        ? 'border-brand-crimson bg-red-50'
+                        : 'border-brand-border bg-slate-50'
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-extrabold ${
+                        streamProvider === p.id
+                          ? 'text-brand-crimson'
+                          : 'text-brand-ink'
+                      }`}
+                    >
+                      {p.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              {streamProvider === 'youtube' ? (
+                <View className="mt-3">
+                  <Text className="mb-1.5 text-xs font-bold uppercase text-brand-muted">
+                    Unlisted YouTube Live URL / ID
+                  </Text>
+                  <TextInput
+                    className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-xs font-medium text-brand-ink"
+                    placeholder="https://youtube.com/live/... or 11-char ID"
+                    placeholderTextColor="#94A3B8"
+                    autoCapitalize="none"
+                    value={liveYoutubeInput}
+                    onChangeText={setLiveYoutubeInput}
+                  />
+                  {liveYoutubeInput.trim() ? (
+                    <Text
+                      className={`mt-1 text-[11px] font-bold ${
+                        parsedLiveYtId
+                          ? 'text-brand-success'
+                          : 'text-brand-crimson'
+                      }`}
+                    >
+                      {parsedLiveYtId
+                        ? `Extracted Stream ID: ${parsedLiveYtId} (Zero branding to students)`
+                        : 'Invalid YouTube link or ID'}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
 
               <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
                 Lecture Topic
               </Text>
               <TextInput
                 className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
-                placeholder="e.g. Indian Polity - Fundamental Rights (Live)"
+                placeholder="Enter live class topic"
                 placeholderTextColor="#94A3B8"
                 value={sessionTitle}
                 onChangeText={setSessionTitle}
               />
 
               <Text className="mb-2 mt-4 text-xs font-bold uppercase text-brand-muted">
-                Start Time
+                Schedule Time
               </Text>
               <View className="flex-row gap-2">
                 {(
@@ -603,130 +958,655 @@ export default function TeacherStudioScreen() {
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
                   <Text className="text-sm font-extrabold uppercase tracking-wider text-white">
-                    Create Live Session
+                    Schedule Live Session
                   </Text>
                 )}
               </Pressable>
             </View>
 
-            {/* Existing Sessions */}
             <Text className="mb-2.5 mt-5 text-sm font-extrabold text-brand-ink">
-              Your Scheduled & Live Sessions
+              Batch Live Sessions ({mySessions.length})
             </Text>
-            {mySessions.map((session) => (
-              <View
-                key={session.id}
-                className="mb-3 flex-row items-center justify-between rounded-2xl border border-brand-border bg-white p-4"
-              >
-                <View className="flex-1 pr-3">
-                  <Text className="text-sm font-extrabold text-brand-ink">
-                    {session.title}
+            {mySessions.map((session) => {
+              const busy = busySessionId === session.id;
+              return (
+                <View
+                  key={session.id}
+                  className="mb-3 rounded-2xl border border-brand-border bg-white p-4"
+                >
+                  <View className="flex-row items-start justify-between">
+                    <View className="flex-1 pr-3">
+                      <Text className="text-sm font-extrabold text-brand-ink">
+                        {session.title}
+                      </Text>
+                      <Text className="mt-0.5 text-[11px] font-semibold uppercase text-brand-muted">
+                        {session.stream_provider === 'youtube'
+                          ? 'Stealth Stream'
+                          : 'LiveKit'}{' '}
+                        • {session.status} •{' '}
+                        {new Date(session.scheduled_at).toLocaleString()}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => handleOpenAttendance(session)}
+                      className="flex-row items-center gap-1 rounded-xl bg-emerald-50 px-2.5 py-1.5"
+                    >
+                      <CalendarCheck color="#059669" size={13} />
+                      <Text className="text-[10px] font-extrabold text-brand-success">
+                        Attendance
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View className="mt-3 flex-row gap-2">
+                    {session.status !== 'ended' ? (
+                      <Pressable
+                        disabled={busy}
+                        onPress={() => handleGoLive(session)}
+                        className="flex-1 items-center rounded-xl bg-brand-crimson py-2.5"
+                      >
+                        {busy ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text className="text-xs font-extrabold uppercase text-white">
+                            {session.status === 'live'
+                              ? 'Enter Live Room'
+                              : 'Go Live Now'}
+                          </Text>
+                        )}
+                      </Pressable>
+                    ) : null}
+
+                    {session.status === 'live' ? (
+                      <Pressable
+                        disabled={busy}
+                        onPress={() => handleEndSession(session)}
+                        className="flex-row items-center justify-center gap-1 rounded-xl bg-slate-900 px-3.5 py-2.5"
+                      >
+                        <StopCircle color="#FFFFFF" size={14} />
+                        <Text className="text-xs font-extrabold text-white">
+                          End Class
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                </View>
+              );
+            })}
+          </>
+        ) : tab === 'vod' ? (
+          <>
+            <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
+              <Text className="text-base font-extrabold text-brand-ink">
+                Add Recorded Lecture & PDF Notes
+              </Text>
+
+              <View className="mt-4 flex-row gap-2.5">
+                <View className="flex-1">
+                  <Text className="mb-1.5 text-xs font-bold uppercase text-brand-muted">
+                    Subject
                   </Text>
-                  <Text className="mt-0.5 text-[11px] font-semibold uppercase text-brand-muted">
-                    Status: {session.status}
+                  <TextInput
+                    className="rounded-2xl border border-brand-border bg-slate-50 px-3.5 py-3 text-xs font-medium text-brand-ink"
+                    placeholder="e.g. Mathematics"
+                    placeholderTextColor="#94A3B8"
+                    value={subject}
+                    onChangeText={setSubject}
+                  />
+                </View>
+                <View className="flex-1">
+                  <Text className="mb-1.5 text-xs font-bold uppercase text-brand-muted">
+                    Chapter
+                  </Text>
+                  <TextInput
+                    className="rounded-2xl border border-brand-border bg-slate-50 px-3.5 py-3 text-xs font-medium text-brand-ink"
+                    placeholder="e.g. Algebra"
+                    placeholderTextColor="#94A3B8"
+                    value={chapter}
+                    onChangeText={setChapter}
+                  />
+                </View>
+              </View>
+
+              <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
+                Lesson Title
+              </Text>
+              <TextInput
+                className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
+                placeholder="Enter lecture title"
+                placeholderTextColor="#94A3B8"
+                value={lessonTitle}
+                onChangeText={setLessonTitle}
+              />
+
+              <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
+                Duration (Minutes)
+              </Text>
+              <TextInput
+                className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-bold text-brand-ink"
+                keyboardType="numeric"
+                value={durationMins}
+                onChangeText={setDurationMins}
+              />
+
+              <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
+                Video Source
+              </Text>
+              <View className="flex-row gap-2">
+                {(
+                  [
+                    { id: 'youtube', label: 'Unlisted YouTube (Masked)' },
+                    { id: 'supabase', label: 'Direct MP4 Upload' },
+                  ] as const
+                ).map((v) => (
+                  <Pressable
+                    key={v.id}
+                    onPress={() => setVideoProvider(v.id)}
+                    className={`flex-1 items-center rounded-xl border py-2.5 ${
+                      videoProvider === v.id
+                        ? 'border-brand-crimson bg-red-50'
+                        : 'border-brand-border bg-slate-50'
+                    }`}
+                  >
+                    <Text
+                      className={`text-xs font-extrabold ${
+                        videoProvider === v.id
+                          ? 'text-brand-crimson'
+                          : 'text-brand-ink'
+                      }`}
+                    >
+                      {v.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              {videoProvider === 'youtube' ? (
+                <View className="mt-3">
+                  <TextInput
+                    className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-xs font-medium text-brand-ink"
+                    placeholder="Paste YouTube URL (youtu.be/... or watch?v=...)"
+                    placeholderTextColor="#94A3B8"
+                    autoCapitalize="none"
+                    value={vodYoutubeInput}
+                    onChangeText={setVodYoutubeInput}
+                  />
+                  {vodYoutubeInput.trim() ? (
+                    <Text
+                      className={`mt-1 text-[11px] font-bold ${
+                        parsedVodYtId
+                          ? 'text-brand-success'
+                          : 'text-brand-crimson'
+                      }`}
+                    >
+                      {parsedVodYtId
+                        ? `Extracted Video ID: ${parsedVodYtId}`
+                        : 'Invalid YouTube link or ID'}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <>
+                  <Pressable
+                    onPress={pickVideoFile}
+                    className="mt-3 flex-row items-center justify-between rounded-2xl border border-dashed border-brand-crimson bg-red-50/60 p-4"
+                  >
+                    <View className="flex-row items-center gap-2.5">
+                      <Upload color="#D9232D" size={18} />
+                      <Text className="text-xs font-extrabold text-brand-crimson">
+                        {pickedVideo
+                          ? pickedVideo.name
+                          : 'Pick MP4 Video from Device'}
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  <TextInput
+                    className="mt-2.5 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-xs font-medium text-brand-ink"
+                    placeholder="Or Supabase Storage Path / HLS URL"
+                    placeholderTextColor="#94A3B8"
+                    autoCapitalize="none"
+                    value={manualVideoPath}
+                    onChangeText={setManualVideoPath}
+                  />
+                </>
+              )}
+
+              <Pressable
+                onPress={pickPdfFile}
+                className="mt-4 flex-row items-center gap-2.5 rounded-2xl border border-brand-border bg-slate-50 p-4"
+              >
+                <FileText color="#1E293B" size={18} />
+                <Text className="text-xs font-bold text-brand-ink">
+                  {pickedPdf
+                    ? pickedPdf.name
+                    : 'Attach PDF Class Notes (Optional)'}
+                </Text>
+              </Pressable>
+
+              <View className="mt-4 flex-row items-center justify-between rounded-2xl bg-amber-50 px-4 py-3">
+                <View className="flex-1 pr-2">
+                  <Text className="text-xs font-extrabold text-brand-ink">
+                    Mark as Free Demo Lecture / PDF
+                  </Text>
+                  <Text className="text-[10px] text-brand-muted">
+                    Unenrolled students can watch & download for lead generation
                   </Text>
                 </View>
+                <Switch
+                  value={isFreeDemo}
+                  onValueChange={setIsFreeDemo}
+                  trackColor={{ false: '#CBD5E1', true: '#D9232D' }}
+                />
+              </View>
+
+              <Pressable
+                disabled={uploadingVod}
+                onPress={handleUploadLesson}
+                className="mt-5 items-center justify-center rounded-2xl bg-brand-crimson py-4"
+              >
+                {uploadingVod ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text className="text-sm font-extrabold uppercase tracking-wider text-white">
+                    Save Lecture & Notify Students
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+
+            {courseLessons.length > 0 ? (
+              <View className="mt-5">
+                <Text className="mb-2.5 text-sm font-extrabold text-brand-ink">
+                  Uploaded Lectures ({courseLessons.length})
+                </Text>
+                {courseLessons.map((lesson, idx) => (
+                  <View
+                    key={lesson.id}
+                    className="mb-2.5 flex-row items-center justify-between rounded-2xl border border-brand-border bg-white p-3.5"
+                  >
+                    <View className="flex-1 pr-3">
+                      <View className="flex-row items-center gap-1.5">
+                        <Text className="text-[10px] font-bold uppercase text-brand-crimson">
+                          {lesson.subject || 'General'}
+                          {lesson.chapter ? ` • ${lesson.chapter}` : ''}
+                        </Text>
+                        {lesson.is_free_demo ? (
+                          <View className="rounded bg-amber-100 px-1.5 py-0.5">
+                            <Text className="text-[9px] font-extrabold text-amber-800">
+                              DEMO
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <Text className="mt-0.5 text-xs font-extrabold text-brand-ink">
+                        {idx + 1}. {lesson.title}
+                      </Text>
+                      <Text className="mt-0.5 text-[11px] text-brand-muted">
+                        {lesson.video_provider === 'youtube'
+                          ? 'Stealth Stream'
+                          : 'Supabase VOD'}{' '}
+                        • {Math.max(1, Math.round(lesson.duration / 60))} mins
+                        {lesson.pdf_notes_url ? ' • PDF' : ''}
+                      </Text>
+                    </View>
+                    <View className="flex-row items-center gap-1.5">
+                      <Pressable
+                        onPress={() => handleToggleFreeDemo(lesson)}
+                        className="rounded-xl bg-amber-50 px-2.5 py-1.5"
+                      >
+                        <Text className="text-[10px] font-extrabold text-amber-800">
+                          {lesson.is_free_demo ? 'Unmark Demo' : 'Free Demo'}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => handleDeleteLesson(lesson)}
+                        className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
+                      >
+                        <Trash2 color="#D9232D" size={14} />
+                      </Pressable>
+                    </View>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </>
+        ) : tab === 'tests' ? (
+          <>
+            {/* Create Mock Test Card */}
+            <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
+              <Text className="text-base font-extrabold text-brand-ink">
+                Create Mock Test / Quiz
+              </Text>
+
+              <TextInput
+                className="mt-3 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
+                placeholder="Test Title (e.g. SSC Maths Full Mock #1)"
+                placeholderTextColor="#94A3B8"
+                value={testTitle}
+                onChangeText={setTestTitle}
+              />
+              <TextInput
+                className="mt-2.5 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-xs font-medium text-brand-ink"
+                placeholder="Instructions / Description (optional)"
+                placeholderTextColor="#94A3B8"
+                value={testDesc}
+                onChangeText={setTestDesc}
+              />
+
+              <View className="mt-3 flex-row gap-2">
+                <View className="flex-1">
+                  <Text className="mb-1 text-[10px] font-bold uppercase text-brand-muted">
+                    Mins
+                  </Text>
+                  <TextInput
+                    className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2.5 text-sm font-bold text-brand-ink"
+                    keyboardType="numeric"
+                    value={testDuration}
+                    onChangeText={setTestDuration}
+                  />
+                </View>
+                <View className="flex-1">
+                  <Text className="mb-1 text-[10px] font-bold uppercase text-brand-muted">
+                    +Marks
+                  </Text>
+                  <TextInput
+                    className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2.5 text-sm font-bold text-brand-ink"
+                    keyboardType="numeric"
+                    value={testPosMarks}
+                    onChangeText={setTestPosMarks}
+                  />
+                </View>
+                <View className="flex-1">
+                  <Text className="mb-1 text-[10px] font-bold uppercase text-brand-muted">
+                    -Negative
+                  </Text>
+                  <TextInput
+                    className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2.5 text-sm font-bold text-brand-ink"
+                    keyboardType="numeric"
+                    value={testNegMarks}
+                    onChangeText={setTestNegMarks}
+                  />
+                </View>
+              </View>
+
+              <Pressable
+                disabled={savingTest}
+                onPress={handleCreateMockTest}
+                className="mt-4 items-center rounded-2xl bg-brand-crimson py-3.5"
+              >
+                {savingTest ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
+                    Create Mock Test
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+
+            {/* Select Test + Add Questions */}
+            {courseTests.length > 0 ? (
+              <View className="mt-5 rounded-3xl border border-brand-border bg-white p-5">
+                <Text className="mb-2 text-xs font-extrabold uppercase text-brand-muted">
+                  Select Test to Add Questions
+                </Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 8 }}
+                >
+                  {courseTests.map((t) => {
+                    const active = t.id === selectedTestId;
+                    return (
+                      <Pressable
+                        key={t.id}
+                        onPress={() => setSelectedTestId(t.id)}
+                        className={`rounded-xl border px-3 py-2 ${
+                          active
+                            ? 'border-brand-crimson bg-red-50'
+                            : 'border-brand-border bg-slate-50'
+                        }`}
+                      >
+                        <Text
+                          className={`text-xs font-extrabold ${
+                            active ? 'text-brand-crimson' : 'text-brand-ink'
+                          }`}
+                        >
+                          {t.title}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <Text className="mb-1.5 mt-4 text-sm font-extrabold text-brand-ink">
+                  Add MCQ Question ({testQuestions.length} added)
+                </Text>
+                <TextInput
+                  className="rounded-2xl border border-brand-border bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-brand-ink"
+                  placeholder="Enter question statement..."
+                  placeholderTextColor="#94A3B8"
+                  multiline
+                  value={qText}
+                  onChangeText={setQText}
+                />
+
+                <View className="mt-2.5 gap-2">
+                  <TextInput
+                    className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
+                    placeholder="Option A"
+                    placeholderTextColor="#94A3B8"
+                    value={optA}
+                    onChangeText={setOptA}
+                  />
+                  <TextInput
+                    className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
+                    placeholder="Option B"
+                    placeholderTextColor="#94A3B8"
+                    value={optB}
+                    onChangeText={setOptB}
+                  />
+                  <TextInput
+                    className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
+                    placeholder="Option C"
+                    placeholderTextColor="#94A3B8"
+                    value={optC}
+                    onChangeText={setOptC}
+                  />
+                  <TextInput
+                    className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
+                    placeholder="Option D"
+                    placeholderTextColor="#94A3B8"
+                    value={optD}
+                    onChangeText={setOptD}
+                  />
+                </View>
+
+                <Text className="mb-1.5 mt-3 text-[11px] font-bold uppercase text-brand-muted">
+                  Correct Answer
+                </Text>
+                <View className="flex-row gap-2">
+                  {(['A', 'B', 'C', 'D'] as const).map((opt) => (
+                    <Pressable
+                      key={opt}
+                      onPress={() => setCorrectOpt(opt)}
+                      className={`flex-1 items-center rounded-xl py-2 ${
+                        correctOpt === opt ? 'bg-brand-success' : 'bg-slate-100'
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-extrabold ${
+                          correctOpt === opt ? 'text-white' : 'text-brand-ink'
+                        }`}
+                      >
+                        {opt}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <TextInput
+                  className="mt-3 rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
+                  placeholder="Solution Explanation (shown on Scorecard)"
+                  placeholderTextColor="#94A3B8"
+                  value={qExplanation}
+                  onChangeText={setQExplanation}
+                />
 
                 <Pressable
-                  disabled={startingSessionId === session.id}
-                  onPress={() => handleGoLive(session)}
-                  className="rounded-xl bg-brand-crimson px-4 py-2.5"
+                  disabled={savingQuestion}
+                  onPress={handleAddQuestion}
+                  className="mt-4 flex-row items-center justify-center gap-1.5 rounded-2xl bg-brand-indigo py-3.5"
                 >
-                  {startingSessionId === session.id ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  {savingQuestion ? (
+                    <ActivityIndicator color="#FFFFFF" />
                   ) : (
-                    <Text className="text-xs font-extrabold uppercase text-white">
-                      {session.status === 'live' ? 'Enter Room' : 'Go Live Now'}
-                    </Text>
+                    <>
+                      <PlusCircle color="#FFFFFF" size={16} />
+                      <Text className="text-xs font-extrabold uppercase text-white">
+                        Add Question to Test
+                      </Text>
+                    </>
                   )}
                 </Pressable>
               </View>
-            ))}
+            ) : null}
           </>
-        ) : null}
-
-        {tab === 'vod' ? (
-          <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
-            <Text className="text-base font-extrabold text-brand-ink">
-              Upload Recorded Lecture & PDF Notes
-            </Text>
-            <Text className="mt-1 text-xs text-brand-muted">
-              Videos are stored privately in Supabase Storage (`course-videos`)
-              and played via signed URLs.
-            </Text>
-
-            <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
-              Lesson Title
-            </Text>
-            <TextInput
-              className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
-              placeholder="Lecture 01: Number System Basics"
-              placeholderTextColor="#94A3B8"
-              value={lessonTitle}
-              onChangeText={setLessonTitle}
-            />
-
-            <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
-              Duration (Minutes)
-            </Text>
-            <TextInput
-              className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-bold text-brand-ink"
-              keyboardType="numeric"
-              value={durationMins}
-              onChangeText={setDurationMins}
-            />
-
-            <Pressable
-              onPress={pickVideoFile}
-              className="mt-4 flex-row items-center justify-between rounded-2xl border border-dashed border-brand-crimson bg-red-50/60 p-4"
-            >
-              <View className="flex-row items-center gap-2.5">
-                <Upload color="#D9232D" size={18} />
-                <Text className="text-xs font-extrabold text-brand-crimson">
-                  {pickedVideo ? pickedVideo.name : 'Pick MP4 Video from Device'}
-                </Text>
-              </View>
-            </Pressable>
-
-            <Text className="mb-1.5 mt-3 text-[11px] font-bold uppercase text-brand-muted">
-              Or Paste Storage Path / Demo MP4 URL
-            </Text>
-            <TextInput
-              className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-xs font-medium text-brand-ink"
-              placeholder="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
-              placeholderTextColor="#94A3B8"
-              autoCapitalize="none"
-              value={manualVideoPath}
-              onChangeText={setManualVideoPath}
-            />
+        ) : (
+          /* TAB 4: BATCH NOTICES & QUICK LINK TO DOUBTS */
+          <>
+            <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
+              <Text className="text-base font-extrabold text-brand-ink">
+                Publish Batch Announcement
+              </Text>
+              <Text className="mt-1 text-xs text-brand-muted">
+                All enrolled students receive an instant in-app alert.
+              </Text>
+              <TextInput
+                className="mt-4 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
+                placeholder="Announcement Title"
+                placeholderTextColor="#94A3B8"
+                value={noticeTitle}
+                onChangeText={setNoticeTitle}
+              />
+              <TextInput
+                className="mt-3 h-24 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-xs font-medium text-brand-ink"
+                placeholder="Announcement message..."
+                placeholderTextColor="#94A3B8"
+                multiline
+                textAlignVertical="top"
+                value={noticeBody}
+                onChangeText={setNoticeBody}
+              />
+              <Pressable
+                disabled={postingNotice}
+                onPress={handlePostNotice}
+                className="mt-4 items-center rounded-2xl bg-brand-crimson py-3.5"
+              >
+                {postingNotice ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text className="text-xs font-extrabold uppercase text-white">
+                    Publish Notice
+                  </Text>
+                )}
+              </Pressable>
+            </View>
 
             <Pressable
-              onPress={pickPdfFile}
-              className="mt-4 flex-row items-center gap-2.5 rounded-2xl border border-brand-border bg-slate-50 p-4"
+              onPress={() => router.push(`/course/${selectedCourseId}`)}
+              className="mt-4 items-center rounded-2xl border border-brand-border bg-white py-3.5"
             >
-              <FileText color="#1E293B" size={18} />
-              <Text className="text-xs font-bold text-brand-ink">
-                {pickedPdf ? pickedPdf.name : 'Attach PDF Class Notes (Optional)'}
+              <Text className="text-xs font-extrabold text-brand-indigo">
+                Open Batch to Answer Student Doubts →
               </Text>
             </Pressable>
-
-            <Pressable
-              disabled={uploadingVod}
-              onPress={handleUploadLesson}
-              className="mt-5 items-center justify-center rounded-2xl bg-brand-crimson py-4"
-            >
-              {uploadingVod ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text className="text-sm font-extrabold uppercase tracking-wider text-white">
-                  Save Recorded Lesson
-                </Text>
-              )}
-            </Pressable>
-          </View>
-        ) : null}
+          </>
+        )}
       </ScrollView>
+
+      {/* Session Attendance Sheet Modal */}
+      <Modal
+        visible={Boolean(attendanceModalSession)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAttendanceModalSession(null)}
+      >
+        <View className="flex-1 justify-end bg-black/55">
+          <View className="max-h-[75%] rounded-t-3xl bg-white p-5">
+            <View className="mb-3 flex-row items-center justify-between border-b border-brand-border pb-3">
+              <View className="flex-1 pr-3">
+                <Text className="text-base font-extrabold text-brand-ink">
+                  Class Attendance
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  className="text-xs font-medium text-brand-muted"
+                >
+                  {attendanceModalSession?.title}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setAttendanceModalSession(null)}
+                className="h-8 w-8 items-center justify-center rounded-full bg-slate-100"
+              >
+                <X color="#0F172A" size={16} />
+              </Pressable>
+            </View>
+
+            {loadingAttendance ? (
+              <View className="items-center py-8">
+                <ActivityIndicator color="#D9232D" />
+              </View>
+            ) : attendanceRows.length === 0 ? (
+              <View className="items-center py-8">
+                <Users color="#94A3B8" size={28} />
+                <Text className="mt-2 text-xs font-bold text-brand-muted">
+                  No attendance recorded for this session yet.
+                </Text>
+              </View>
+            ) : (
+              <ScrollView showsVerticalScrollIndicator={false}>
+                {attendanceRows.map((row) => (
+                  <View
+                    key={row.id}
+                    className="mb-2 flex-row items-center justify-between rounded-2xl border border-brand-border bg-slate-50 p-3"
+                  >
+                    <View className="flex-1 pr-2">
+                      <View className="flex-row items-center gap-1.5">
+                        <Text className="text-xs font-extrabold text-brand-ink">
+                          {row.user?.full_name || row.user?.email || 'User'}
+                        </Text>
+                        <View
+                          className={`rounded px-1.5 py-0.5 ${
+                            row.role === 'teacher'
+                              ? 'bg-brand-crimson'
+                              : 'bg-brand-indigo'
+                          }`}
+                        >
+                          <Text className="text-[9px] font-extrabold uppercase text-white">
+                            {row.role}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text className="mt-0.5 text-[10px] text-brand-muted">
+                        Joined: {new Date(row.joined_at).toLocaleTimeString()} •{' '}
+                        {Math.max(1, Math.round(row.duration_seconds / 60))}m
+                      </Text>
+                    </View>
+                    <View className="rounded-full bg-emerald-100 px-2.5 py-1">
+                      <Text className="text-[10px] font-extrabold uppercase text-brand-success">
+                        Present
+                      </Text>
+                    </View>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
-

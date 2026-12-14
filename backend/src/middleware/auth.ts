@@ -9,6 +9,7 @@ export interface AuthenticatedRequest extends Request {
 
 /**
  * Verifies the Bearer JWT from Supabase Auth and attaches the user's profile.
+ * If the user exists in auth.users without a profile row yet, auto-creates one.
  */
 export const requireAuth = async (
   req: AuthenticatedRequest,
@@ -33,15 +34,41 @@ export const requireAuth = async (
       return;
     }
 
-    const { data: profile, error: profileError } = await supabaseAdmin
+    let { data: profile } = await supabaseAdmin
       .from('profiles')
       .select('id, full_name, email, phone, avatar_url, role, created_at')
       .eq('id', user.id)
-      .single<Profile>();
+      .maybeSingle<Profile>();
 
-    if (profileError || !profile) {
-      res.status(403).json({ error: 'User profile not found' });
-      return;
+    if (!profile) {
+      const meta = (user.user_metadata ?? {}) as {
+        full_name?: string;
+        phone?: string;
+      };
+
+      const { data: created, error: createErr } = await supabaseAdmin
+        .from('profiles')
+        .upsert(
+          {
+            id: user.id,
+            full_name: meta.full_name ?? '',
+            email: user.email ?? `${user.id}@user.local`,
+            phone: user.phone ?? meta.phone ?? null,
+            role: 'student',
+          },
+          { onConflict: 'id' },
+        )
+        .select('id, full_name, email, phone, avatar_url, role, created_at')
+        .single<Profile>();
+
+      if (createErr || !created) {
+        res.status(503).json({
+          error:
+            'Profiles table is not initialized yet. Run supabase/setup_all.sql in Supabase SQL Editor.',
+        });
+        return;
+      }
+      profile = created;
     }
 
     req.user = profile;

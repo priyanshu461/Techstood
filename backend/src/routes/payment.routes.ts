@@ -5,12 +5,18 @@ import { env, isRazorpayConfigured } from '../config/env.js';
 import { getRazorpayInstance } from '../config/razorpay.js';
 import { supabaseAdmin } from '../config/supabase.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
-import type { Course } from '../types/index.js';
+import type { Coupon, Course } from '../types/index.js';
 
 export const paymentRouter = Router();
 
+const validateCouponSchema = z.object({
+  courseId: z.string().uuid(),
+  code: z.string().trim().min(1).max(40),
+});
+
 const createOrderSchema = z.object({
   courseId: z.string().uuid(),
+  couponCode: z.string().trim().max(40).optional(),
 });
 
 const verifyPaymentSchema = z.object({
@@ -19,12 +25,138 @@ const verifyPaymentSchema = z.object({
   razorpayPaymentId: z.string().min(1),
   razorpaySignature: z.string().min(1),
   isMock: z.boolean().optional(),
+  couponCode: z.string().trim().max(40).optional(),
 });
+
+interface EvaluatedCoupon {
+  code: string;
+  discountPercent: number;
+  discountAmount: number;
+  finalAmount: number;
+}
+
+/**
+ * Validates a promo code against Supabase `coupons` and calculates discounted INR fee.
+ */
+const evaluateCouponForPrice = async (
+  rawCode: string,
+  basePriceInr: number,
+): Promise<{ ok: true; value: EvaluatedCoupon } | { ok: false; error: string }> => {
+  const normalizedCode = rawCode.trim().toUpperCase();
+  if (!normalizedCode) {
+    return { ok: false, error: 'Enter a coupon code' };
+  }
+
+  const { data: coupon, error } = await supabaseAdmin
+    .from('coupons')
+    .select('*')
+    .ilike('code', normalizedCode)
+    .maybeSingle<Coupon>();
+
+  if (error || !coupon) {
+    return { ok: false, error: 'Invalid promo code' };
+  }
+
+  if (!coupon.is_active) {
+    return { ok: false, error: 'This promo code is currently inactive' };
+  }
+
+  if (coupon.expires_at && new Date(coupon.expires_at).getTime() <= Date.now()) {
+    return { ok: false, error: 'This promo code has expired' };
+  }
+
+  if (coupon.used_count >= coupon.max_uses) {
+    return { ok: false, error: 'This promo code usage limit has been reached' };
+  }
+
+  const rawDiscount = (basePriceInr * Number(coupon.discount_percent)) / 100;
+  const maxCap = Number(coupon.max_discount_amount ?? 0);
+  const cappedDiscount =
+    maxCap > 0 ? Math.min(rawDiscount, maxCap) : rawDiscount;
+
+  const discountAmount = Math.min(
+    basePriceInr,
+    Math.round(cappedDiscount * 100) / 100,
+  );
+  const finalAmount = Math.max(
+    0,
+    Math.round((basePriceInr - discountAmount) * 100) / 100,
+  );
+
+  return {
+    ok: true,
+    value: {
+      code: coupon.code.toUpperCase(),
+      discountPercent: coupon.discount_percent,
+      discountAmount,
+      finalAmount,
+    },
+  };
+};
+
+const incrementCouponUsageSafe = async (code?: string | null) => {
+  if (!code) return;
+  try {
+    await supabaseAdmin.rpc('increment_coupon_usage', { p_code: code });
+  } catch {
+    // Non-blocking fallback
+  }
+};
+
+/**
+ * POST /api/payments/validate-coupon
+ * Checks promo code validity and returns discounted pricing preview for checkout UI.
+ */
+paymentRouter.post(
+  '/validate-coupon',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = validateCouponSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.flatten() });
+        return;
+      }
+
+      const { courseId, code } = parsed.data;
+      const { data: course, error: courseErr } = await supabaseAdmin
+        .from('courses')
+        .select('id, price, is_published')
+        .eq('id', courseId)
+        .single<Pick<Course, 'id' | 'price' | 'is_published'>>();
+
+      if (courseErr || !course || !course.is_published) {
+        res.status(404).json({ error: 'Published course not found' });
+        return;
+      }
+
+      const basePrice = Number(course.price);
+      if (basePrice <= 0) {
+        res.status(400).json({ error: 'Coupons are only applicable to paid batches' });
+        return;
+      }
+
+      const result = await evaluateCouponForPrice(code, basePrice);
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+
+      res.json({
+        valid: true,
+        originalAmount: basePrice,
+        ...result.value,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 /**
  * POST /api/payments/create-order
- * Looks up the authoritative course price in Supabase and creates a Razorpay order,
- * or returns a Test/Mock order when Razorpay keys are empty.
+ * Looks up authoritative course price + optional coupon in Supabase and creates a Razorpay order,
+ * returns instant free enrollment if final amount is 0, or returns a Test/Mock order.
  */
 paymentRouter.post(
   '/create-order',
@@ -38,7 +170,7 @@ paymentRouter.post(
       }
 
       const user = req.user!;
-      const { courseId } = parsed.data;
+      const { courseId, couponCode } = parsed.data;
 
       const { data: course, error: courseErr } = await supabaseAdmin
         .from('courses')
@@ -64,10 +196,68 @@ paymentRouter.post(
         return;
       }
 
-      const amountPaise = Math.round(Number(course.price) * 100);
+      const basePrice = Number(course.price);
+      let appliedCoupon: EvaluatedCoupon | null = null;
+      let finalPriceInr = basePrice;
 
-      // Test / Mock fallback when Razorpay API keys are not configured
+      if (couponCode && couponCode.trim() && basePrice > 0) {
+        const couponRes = await evaluateCouponForPrice(couponCode, basePrice);
+        if (!couponRes.ok) {
+          res.status(400).json({ error: couponRes.error });
+          return;
+        }
+        appliedCoupon = couponRes.value;
+        finalPriceInr = couponRes.value.finalAmount;
+      }
+
+      const amountPaise = Math.round(finalPriceInr * 100);
+
+      // Instant free enrollment when batch fee is 0 or 100% coupon discount applies
+      if (amountPaise === 0) {
+        const { error: freeEnrollErr } = await supabaseAdmin
+          .from('enrollments')
+          .upsert(
+            {
+              user_id: user.id,
+              course_id: course.id,
+              payment_id: appliedCoupon
+                ? `coupon_${appliedCoupon.code}_${Date.now()}`
+                : `free_${Date.now()}`,
+              coupon_code: appliedCoupon?.code ?? null,
+              paid_amount: 0,
+              status: 'active',
+            },
+            { onConflict: 'user_id,course_id' },
+          );
+
+        if (freeEnrollErr) {
+          throw freeEnrollErr;
+        }
+
+        await incrementCouponUsageSafe(appliedCoupon?.code);
+
+        res.json({
+          mode: 'free',
+          enrolled: true,
+          orderId: '',
+          amount: 0,
+          currency: 'INR',
+          keyId: '',
+          courseTitle: course.title,
+          couponCode: appliedCoupon?.code ?? null,
+          discountAmount: appliedCoupon?.discountAmount ?? 0,
+        });
+        return;
+      }
+
+      // Test / Mock fallback only in non-production environments when Razorpay keys are empty
       if (!isRazorpayConfigured()) {
+        if (env.nodeEnv === 'production') {
+          res.status(503).json({
+            error: 'Payment gateway is not configured on the production server.',
+          });
+          return;
+        }
         const mockOrderId = `order_mock_${course.id.slice(0, 8)}_${Date.now()}`;
         res.json({
           mode: 'mock',
@@ -76,6 +266,8 @@ paymentRouter.post(
           currency: 'INR',
           keyId: '',
           courseTitle: course.title,
+          couponCode: appliedCoupon?.code ?? null,
+          discountAmount: appliedCoupon?.discountAmount ?? 0,
         });
         return;
       }
@@ -88,6 +280,8 @@ paymentRouter.post(
         notes: {
           userId: user.id,
           courseId: course.id,
+          couponCode: appliedCoupon?.code ?? '',
+          paidAmountInr: String(finalPriceInr),
         },
       });
 
@@ -98,6 +292,8 @@ paymentRouter.post(
         currency: order.currency,
         keyId: env.razorpayKeyId,
         courseTitle: course.title,
+        couponCode: appliedCoupon?.code ?? null,
+        discountAmount: appliedCoupon?.discountAmount ?? 0,
       });
     } catch (err) {
       next(err);
@@ -126,9 +322,11 @@ paymentRouter.post(
         razorpayPaymentId,
         razorpaySignature,
         isMock,
+        couponCode,
       } = parsed.data;
 
       const usingMockFallback =
+        env.nodeEnv !== 'production' &&
         !isRazorpayConfigured() &&
         Boolean(isMock) &&
         razorpayOrderId.startsWith('order_mock_');
@@ -150,6 +348,24 @@ paymentRouter.post(
         }
       }
 
+      // Compute authoritative paid amount server-side
+      const { data: course } = await supabaseAdmin
+        .from('courses')
+        .select('price')
+        .eq('id', courseId)
+        .maybeSingle<{ price: number }>();
+
+      let paidAmount = Number(course?.price ?? 0);
+      let appliedCode: string | null = null;
+
+      if (couponCode && couponCode.trim() && paidAmount > 0) {
+        const couponRes = await evaluateCouponForPrice(couponCode, paidAmount);
+        if (couponRes.ok) {
+          paidAmount = couponRes.value.finalAmount;
+          appliedCode = couponRes.value.code;
+        }
+      }
+
       const { error: enrollErr } = await supabaseAdmin
         .from('enrollments')
         .upsert(
@@ -157,6 +373,8 @@ paymentRouter.post(
             user_id: req.user!.id,
             course_id: courseId,
             payment_id: razorpayPaymentId,
+            coupon_code: appliedCode,
+            paid_amount: paidAmount,
             status: 'active',
           },
           { onConflict: 'user_id,course_id' },
@@ -165,6 +383,8 @@ paymentRouter.post(
       if (enrollErr) {
         throw enrollErr;
       }
+
+      await incrementCouponUsageSafe(appliedCode);
 
       res.json({
         verified: true,
@@ -213,7 +433,13 @@ paymentRouter.post(
           payment?: {
             entity?: {
               id?: string;
-              notes?: { userId?: string; courseId?: string };
+              amount?: number;
+              notes?: {
+                userId?: string;
+                courseId?: string;
+                couponCode?: string;
+                paidAmountInr?: string;
+              };
             };
           };
         };
@@ -226,6 +452,13 @@ paymentRouter.post(
         const payment = event.payload?.payment?.entity;
         const userId = payment?.notes?.userId;
         const courseId = payment?.notes?.courseId;
+        const couponCode = payment?.notes?.couponCode || null;
+        const paidAmount =
+          payment?.notes?.paidAmountInr !== undefined
+            ? Number(payment.notes.paidAmountInr)
+            : typeof payment?.amount === 'number'
+              ? payment.amount / 100
+              : null;
 
         if (userId && courseId && payment?.id) {
           await supabaseAdmin.from('enrollments').upsert(
@@ -233,10 +466,14 @@ paymentRouter.post(
               user_id: userId,
               course_id: courseId,
               payment_id: payment.id,
+              coupon_code: couponCode,
+              paid_amount: paidAmount,
               status: 'active',
             },
             { onConflict: 'user_id,course_id' },
           );
+
+          await incrementCouponUsageSafe(couponCode);
         }
       }
 

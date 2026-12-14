@@ -5,9 +5,11 @@
     "version": "1.0.0",
     "orientation": "default",
     "scheme": "techstood",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
+      "image": "./assets/splash-icon.png",
       "backgroundColor": "#D9232D",
       "resizeMode": "contain"
     },
@@ -22,6 +24,7 @@
     "android": {
       "package": "com.techstood.edtech",
       "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#D9232D"
       },
       "permissions": [

@@ -32,13 +32,19 @@ TechStood/
 
 ## 1. Supabase Setup
 
-1. Open your Supabase project SQL Editor and run the two migrations in order:
+1. Open your Supabase project SQL Editor (`https://supabase.com/dashboard/project/tijglddlmatjzlyiaaqa/sql/new`) and run **`supabase/setup_all.sql`** (unified idempotent script), or apply each file in `supabase/migrations/` in chronological order:
    - `supabase/migrations/20261211000001_initial_schema.sql`
    - `supabase/migrations/20261212000001_livekit_and_course_videos.sql`
+   - `supabase/migrations/20261213000001_enterprise_hierarchy_notifications_attendance.sql`
+   - `supabase/migrations/20261214000001_pro_edtech_youtube_tests_doubts_coupons.sql`
 2. Go to **Project Settings → API** and copy:
    - `Project URL`
    - `anon` (`public`) key
    - `service_role` key *(backend only — never put in `/mobile`)*
+3. Verify schema & buckets from the backend workspace:
+   ```bash
+   npm --workspace=backend run setup:supabase
+   ```
 
 ---
 

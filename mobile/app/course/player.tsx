@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { usePreventScreenCapture } from 'expo-screen-capture';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -23,6 +24,7 @@ import {
   ShieldCheck,
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StealthYouTubePlayer } from '@/components/StealthYouTubePlayer';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
 import {
@@ -33,14 +35,19 @@ import {
 } from '@/lib/notesStorage';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { Course, RecordedLesson } from '@/types';
+import type { Course, RecordedLesson, VideoProvider } from '@/types';
 
 const SPEED_OPTIONS = [1, 1.25, 1.5, 2] as const;
 
 interface PlaybackResponse {
   lessonId: string;
   title: string;
+  subject?: string;
+  chapter?: string;
   duration: number;
+  videoProvider?: VideoProvider;
+  youtubeVideoId?: string | null;
+  isFreeDemo?: boolean;
   videoUrl: string;
   pdfNotesUrl: string | null;
 }
@@ -73,7 +80,7 @@ export default function CoursePlayerScreen() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Player controls state
+  // Supabase VOD expo-video controls state
   const videoViewRef = useRef<VideoView>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -88,11 +95,17 @@ export default function CoursePlayerScreen() {
   >({});
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
-  const player = useVideoPlayer(playback?.videoUrl ?? null, (p) => {
-    p.loop = false;
-    p.preservesPitch = true;
-    p.timeUpdateEventInterval = 0.5;
-  });
+  const isYouTubeMode =
+    playback?.videoProvider === 'youtube' && Boolean(playback.youtubeVideoId);
+
+  const player = useVideoPlayer(
+    !isYouTubeMode && playback?.videoUrl ? playback.videoUrl : null,
+    (p) => {
+      p.loop = false;
+      p.preservesPitch = true;
+      p.timeUpdateEventInterval = 0.5;
+    },
+  );
 
   useEffect(() => {
     const subPlaying = player.addListener('playingChange', (ev) => {
@@ -181,7 +194,23 @@ export default function CoursePlayerScreen() {
         setCurrentTime(0);
         setDuration(data.duration || 0);
         setPlaybackSpeed(1);
-        player.playbackRate = 1;
+        if (data.videoProvider !== 'youtube') {
+          player.playbackRate = 1;
+        }
+
+        // Mark lecture as watched for the Recorded Classes tab badge
+        try {
+          const raw = await AsyncStorage.getItem('techstood_watched_lessons_v1');
+          const arr: string[] = raw ? JSON.parse(raw) : [];
+          if (!arr.includes(data.lessonId)) {
+            await AsyncStorage.setItem(
+              'techstood_watched_lessons_v1',
+              JSON.stringify([...arr, data.lessonId]),
+            );
+          }
+        } catch {
+          // non-blocking
+        }
       } catch (err) {
         setErrorMsg(
           err instanceof Error
@@ -295,6 +324,7 @@ export default function CoursePlayerScreen() {
             </Text>
             <Text numberOfLines={1} className="text-[10px] text-slate-400">
               {course?.title ?? 'Protected VOD Stream'}
+              {playback?.isFreeDemo ? ' • Free Demo' : ''}
             </Text>
           </View>
         </View>
@@ -307,137 +337,147 @@ export default function CoursePlayerScreen() {
         </View>
       </View>
 
-      {/* Video Player Stage */}
-      <View className="relative h-60 w-full bg-black">
-        {loading ? (
-          <View className="flex-1 items-center justify-center">
-            <ActivityIndicator size="large" color="#D9232D" />
-            <Text className="mt-2 text-xs font-semibold text-slate-300">
-              Signing secure video stream...
-            </Text>
-          </View>
-        ) : errorMsg ? (
-          <View className="flex-1 items-center justify-center p-5">
-            <Text className="text-center text-xs font-bold text-red-400">
-              {errorMsg}
-            </Text>
-            <Pressable
-              onPress={() => loadCourseAndLesson(activeLessonId)}
-              className="mt-3 rounded-xl bg-brand-crimson px-4 py-2"
-            >
-              <Text className="text-xs font-extrabold text-white">Retry</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <VideoView
-            ref={videoViewRef}
-            player={player}
-            contentFit="contain"
-            nativeControls={false}
-            allowsFullscreen={true}
-            style={{ width: '100%', height: '100%' }}
-          />
-        )}
-
-        <WatermarkOverlay label={watermarkText} />
-
-        {playerStatus === 'loading' && !loading && !errorMsg ? (
-          <View
-            pointerEvents="none"
-            className="absolute inset-0 items-center justify-center bg-black/35"
-          >
-            <ActivityIndicator color="#FFFFFF" />
-          </View>
-        ) : null}
-      </View>
-
-      {/* Custom Player Controls + Speed Bar */}
-      <View className="border-b border-slate-800 bg-slate-900 px-4 py-3">
-        {/* Tap-to-seek Progress Bar */}
-        <Pressable
-          onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
-          onPress={(e) => handleProgressBarPress(e.nativeEvent.locationX)}
-          className="py-2"
-        >
-          <View className="h-2 w-full overflow-hidden rounded-full bg-slate-700">
-            <View
-              style={{ width: `${progressPct}%` }}
-              className="h-full rounded-full bg-brand-crimson"
-            />
-          </View>
-        </Pressable>
-
-        <View className="mt-1 flex-row items-center justify-between">
-          <Text className="text-[11px] font-bold text-slate-300">
-            {formatSeconds(currentTime)} / {formatSeconds(duration)}
+      {/* Player Stage (Stealth Masked YouTube OR Native expo-video) */}
+      {loading ? (
+        <View className="h-60 w-full items-center justify-center bg-black">
+          <ActivityIndicator size="large" color="#D9232D" />
+          <Text className="mt-2 text-xs font-semibold text-slate-300">
+            Loading protected stream...
           </Text>
-
-          <View className="flex-row items-center gap-3">
-            <Pressable
-              onPress={() => handleSeekBy(-10)}
-              className="flex-row items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5"
-            >
-              <RotateCcw color="#FFFFFF" size={14} />
-              <Text className="text-[11px] font-extrabold text-white">10s</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={handlePlayPause}
-              className="h-10 w-10 items-center justify-center rounded-full bg-brand-crimson"
-            >
-              {isPlaying ? (
-                <Pause color="#FFFFFF" size={18} />
-              ) : (
-                <Play color="#FFFFFF" size={18} />
-              )}
-            </Pressable>
-
-            <Pressable
-              onPress={() => handleSeekBy(10)}
-              className="flex-row items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5"
-            >
-              <Text className="text-[11px] font-extrabold text-white">10s</Text>
-              <RotateCw color="#FFFFFF" size={14} />
-            </Pressable>
-          </View>
-
+        </View>
+      ) : errorMsg ? (
+        <View className="h-60 w-full items-center justify-center bg-black p-5">
+          <Text className="text-center text-xs font-bold text-red-400">
+            {errorMsg}
+          </Text>
           <Pressable
-            onPress={() => videoViewRef.current?.enterFullscreen()}
-            className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
+            onPress={() => loadCourseAndLesson(activeLessonId)}
+            className="mt-3 rounded-xl bg-brand-crimson px-4 py-2"
           >
-            <Maximize2 color="#FFFFFF" size={15} />
+            <Text className="text-xs font-extrabold text-white">Retry</Text>
           </Pressable>
         </View>
+      ) : isYouTubeMode && playback?.youtubeVideoId ? (
+        <StealthYouTubePlayer
+          videoId={playback.youtubeVideoId}
+          watermarkLabel={watermarkText}
+          height={230}
+        />
+      ) : (
+        <>
+          <View className="relative h-60 w-full bg-black">
+            <VideoView
+              ref={videoViewRef}
+              player={player}
+              contentFit="contain"
+              nativeControls={false}
+              allowsFullscreen={true}
+              style={{ width: '100%', height: '100%' }}
+            />
 
-        {/* Playback Speed Selector */}
-        <View className="mt-3 flex-row items-center justify-between border-t border-slate-800 pt-2.5">
-          <Text className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            Speed
-          </Text>
-          <View className="flex-row gap-2">
-            {SPEED_OPTIONS.map((speed) => {
-              const active = playbackSpeed === speed;
-              return (
+            <WatermarkOverlay label={watermarkText} />
+
+            {playerStatus === 'loading' ? (
+              <View
+                pointerEvents="none"
+                className="absolute inset-0 items-center justify-center bg-black/35"
+              >
+                <ActivityIndicator color="#FFFFFF" />
+              </View>
+            ) : null}
+          </View>
+
+          {/* Custom Native Controls Bar for Supabase Storage VOD */}
+          <View className="border-b border-slate-800 bg-slate-900 px-4 py-3">
+            <Pressable
+              onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+              onPress={(e) => handleProgressBarPress(e.nativeEvent.locationX)}
+              className="py-2"
+            >
+              <View className="h-2 w-full overflow-hidden rounded-full bg-slate-700">
+                <View
+                  style={{ width: `${progressPct}%` }}
+                  className="h-full rounded-full bg-brand-crimson"
+                />
+              </View>
+            </Pressable>
+
+            <View className="mt-1 flex-row items-center justify-between">
+              <Text className="text-[11px] font-bold text-slate-300">
+                {formatSeconds(currentTime)} / {formatSeconds(duration)}
+              </Text>
+
+              <View className="flex-row items-center gap-3">
                 <Pressable
-                  key={speed}
-                  onPress={() => handleSetSpeed(speed)}
-                  className={`rounded-lg px-3 py-1 ${
-                    active ? 'bg-brand-saffron' : 'bg-slate-800'
-                  }`}
+                  onPress={() => handleSeekBy(-10)}
+                  className="flex-row items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5"
                 >
-                  <Text
-                    className={`text-xs font-extrabold ${
-                      active ? 'text-brand-ink' : 'text-slate-200'
-                    }`}
-                  >
-                    {speed}x
+                  <RotateCcw color="#FFFFFF" size={14} />
+                  <Text className="text-[11px] font-extrabold text-white">
+                    10s
                   </Text>
                 </Pressable>
-              );
-            })}
+
+                <Pressable
+                  onPress={handlePlayPause}
+                  className="h-10 w-10 items-center justify-center rounded-full bg-brand-crimson"
+                >
+                  {isPlaying ? (
+                    <Pause color="#FFFFFF" size={18} />
+                  ) : (
+                    <Play color="#FFFFFF" size={18} />
+                  )}
+                </Pressable>
+
+                <Pressable
+                  onPress={() => handleSeekBy(10)}
+                  className="flex-row items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5"
+                >
+                  <Text className="text-[11px] font-extrabold text-white">
+                    10s
+                  </Text>
+                  <RotateCw color="#FFFFFF" size={14} />
+                </Pressable>
+              </View>
+
+              <Pressable
+                onPress={() => videoViewRef.current?.enterFullscreen()}
+                className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
+              >
+                <Maximize2 color="#FFFFFF" size={15} />
+              </Pressable>
+            </View>
+
+            <View className="mt-3 flex-row items-center justify-between border-t border-slate-800 pt-2.5">
+              <Text className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Speed
+              </Text>
+              <View className="flex-row gap-2">
+                {SPEED_OPTIONS.map((speed) => {
+                  const active = playbackSpeed === speed;
+                  return (
+                    <Pressable
+                      key={speed}
+                      onPress={() => handleSetSpeed(speed)}
+                      className={`rounded-lg px-3 py-1 ${
+                        active ? 'bg-brand-saffron' : 'bg-slate-800'
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-extrabold ${
+                          active ? 'text-brand-ink' : 'text-slate-200'
+                        }`}
+                      >
+                        {speed}x
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
           </View>
-        </View>
-      </View>
+        </>
+      )}
 
       {/* Bottom Content: PDF Notes + Playlist */}
       <ScrollView
@@ -512,9 +552,19 @@ export default function CoursePlayerScreen() {
                   }`}
                 >
                   <View className="flex-1 pr-3">
-                    <Text className="text-[10px] font-bold uppercase text-brand-muted">
-                      Lecture {idx + 1}
-                    </Text>
+                    <View className="flex-row items-center gap-1.5">
+                      <Text className="text-[10px] font-bold uppercase text-brand-muted">
+                        Lecture {idx + 1}
+                        {item.subject ? ` • ${item.subject}` : ''}
+                      </Text>
+                      {item.is_free_demo ? (
+                        <View className="rounded bg-amber-100 px-1.5 py-0.5">
+                          <Text className="text-[9px] font-extrabold text-amber-800">
+                            FREE DEMO
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
                     <Text
                       className={`mt-0.5 text-sm font-extrabold ${
                         isCurrent ? 'text-brand-crimson' : 'text-brand-ink'

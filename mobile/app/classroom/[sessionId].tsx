@@ -40,6 +40,7 @@ import {
   VideoOff,
 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { StealthYouTubePlayer } from '@/components/StealthYouTubePlayer';
 import { LivePollCard } from '@/components/classroom/LivePollCard';
 import {
   RaiseHandSheet,
@@ -51,7 +52,7 @@ import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
-import type { LiveSession, StageRole } from '@/types';
+import type { LiveSession, StageRole, StreamProvider } from '@/types';
 
 let globalsRegistered = false;
 const ensureLiveKitGlobals = (): boolean => {
@@ -100,7 +101,9 @@ interface RaiseHandPacket {
   raisedAt: number;
 }
 
-interface LiveKitTokenResponse {
+interface ClassroomSessionResponse {
+  streamProvider?: StreamProvider;
+  youtubeVideoId?: string | null;
   token: string;
   url: string;
   roomName: string;
@@ -118,18 +121,65 @@ export default function ClassroomScreen() {
   const profile = useAuthStore((s) => s.profile);
 
   const [session, setSession] = useState<LiveSession | null>(null);
-  const [tokenData, setTokenData] = useState<LiveKitTokenResponse | null>(null);
+  const [tokenData, setTokenData] = useState<ClassroomSessionResponse | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [webrtcReady] = useState(() => ensureLiveKitGlobals());
 
+  // Automatic Teacher & Student Attendance heartbeat (every 30s) and leave timestamp
   useEffect(() => {
-    if (!webrtcReady) return;
+    if (!session?.id || !session?.course_id || !profile?.id) return;
+
+    const joinedAtMs = Date.now();
+
+    const recordPresence = async (status: 'present' | 'left') => {
+      const elapsedSeconds = Math.max(
+        1,
+        Math.round((Date.now() - joinedAtMs) / 1000),
+      );
+      try {
+        await supabase.from('session_attendance').upsert(
+          {
+            session_id: session.id,
+            course_id: session.course_id,
+            user_id: profile.id,
+            role: profile.role,
+            last_seen_at: new Date().toISOString(),
+            left_at: status === 'left' ? new Date().toISOString() : null,
+            duration_seconds: elapsedSeconds,
+            status,
+          },
+          { onConflict: 'session_id,user_id' },
+        );
+      } catch {
+        // non-blocking
+      }
+    };
+
+    recordPresence('present');
+    const timer = setInterval(() => {
+      recordPresence('present');
+    }, 30000);
+
+    return () => {
+      clearInterval(timer);
+      recordPresence('left');
+    };
+  }, [profile?.id, profile?.role, session?.course_id, session?.id]);
+
+  const isYouTubeStream =
+    tokenData?.streamProvider === 'youtube' ||
+    session?.stream_provider === 'youtube';
+
+  useEffect(() => {
+    if (!webrtcReady || isYouTubeStream) return;
     AudioSession.startAudioSession().catch(() => undefined);
     return () => {
       AudioSession.stopAudioSession().catch(() => undefined);
     };
-  }, [webrtcReady]);
+  }, [isYouTubeStream, webrtcReady]);
 
   const loadClassroom = useCallback(async () => {
     if (!sessionId) return;
@@ -148,10 +198,25 @@ export default function ClassroomScreen() {
       }
       setSession(sessionRow);
 
-      const lkToken = await api.post<LiveKitTokenResponse>(
+      const lkToken = await api.post<ClassroomSessionResponse>(
         '/api/livekit/tokens',
         { sessionId },
       );
+
+      const provider = lkToken.streamProvider ?? sessionRow.stream_provider ?? 'livekit';
+      if (provider === 'youtube') {
+        if (!lkToken.youtubeVideoId && !sessionRow.youtube_video_id) {
+          setErrorMsg('Unlisted YouTube Live Video ID is missing for this class.');
+          return;
+        }
+        setTokenData({
+          ...lkToken,
+          streamProvider: 'youtube',
+          youtubeVideoId:
+            lkToken.youtubeVideoId ?? sessionRow.youtube_video_id ?? null,
+        });
+        return;
+      }
 
       if (!lkToken.url || !lkToken.token) {
         setErrorMsg(
@@ -160,7 +225,7 @@ export default function ClassroomScreen() {
         return;
       }
 
-      setTokenData(lkToken);
+      setTokenData({ ...lkToken, streamProvider: 'livekit' });
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -187,19 +252,15 @@ export default function ClassroomScreen() {
     );
   }
 
-  if (!webrtcReady || errorMsg || !tokenData || !session || !profile) {
+  if (errorMsg || !tokenData || !session || !profile) {
     return (
       <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
         <ShieldAlert color="#F59E0B" size={36} />
         <Text className="mt-3 text-center text-lg font-extrabold text-white">
-          {!webrtcReady
-            ? 'Native WebRTC Dev Client Required'
-            : 'Unable to Connect'}
+          Unable to Connect
         </Text>
         <Text className="mt-2 text-center text-xs leading-5 text-slate-300">
-          {!webrtcReady
-            ? 'LiveKit WebRTC requires an Expo Development Build (npx expo run:android / run:ios).'
-            : (errorMsg ?? 'Missing room token or user session.')}
+          {errorMsg ?? 'Missing room token or user session.'}
         </Text>
         <View className="mt-5 flex-row gap-3">
           <Pressable
@@ -215,6 +276,43 @@ export default function ClassroomScreen() {
             <Text className="text-xs font-extrabold text-white">Retry</Text>
           </Pressable>
         </View>
+      </SafeAreaView>
+    );
+  }
+
+  const watermarkLabel = `${profile.email}${profile.phone ? ` • ${profile.phone}` : ''}`;
+
+  // STEALTH YOUTUBE LIVE MODE + REALTIME CHAT + POLLS
+  if (tokenData.streamProvider === 'youtube' && tokenData.youtubeVideoId) {
+    return (
+      <StealthYouTubeLiveClassroom
+        session={session}
+        youtubeVideoId={tokenData.youtubeVideoId}
+        isTeacher={tokenData.role === 'teacher'}
+        userId={profile.id}
+        userName={profile.full_name || profile.email}
+        watermarkLabel={watermarkLabel}
+      />
+    );
+  }
+
+  if (!webrtcReady) {
+    return (
+      <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
+        <ShieldAlert color="#F59E0B" size={36} />
+        <Text className="mt-3 text-center text-lg font-extrabold text-white">
+          Native WebRTC Dev Client Required
+        </Text>
+        <Text className="mt-2 text-center text-xs leading-5 text-slate-300">
+          LiveKit WebRTC requires an Expo Development Build (npx expo
+          run:android / run:ios).
+        </Text>
+        <Pressable
+          onPress={() => router.back()}
+          className="mt-5 rounded-xl bg-slate-800 px-5 py-3"
+        >
+          <Text className="text-xs font-extrabold text-white">Go Back</Text>
+        </Pressable>
       </SafeAreaView>
     );
   }
@@ -241,11 +339,274 @@ export default function ClassroomScreen() {
         initialRole={tokenData.role}
         userId={profile.id}
         userName={profile.full_name || profile.email}
-        watermarkLabel={`${profile.email}${profile.phone ? ` • ${profile.phone}` : ''}`}
+        watermarkLabel={watermarkLabel}
       />
     </LiveKitRoom>
   );
 }
+
+// ============================================================================
+// STEALTH YOUTUBE LIVE CLASSROOM (Masked Video + Realtime Chat + Live Polls)
+// ============================================================================
+
+interface StealthYouTubeLiveClassroomProps {
+  session: LiveSession;
+  youtubeVideoId: string;
+  isTeacher: boolean;
+  userId: string;
+  userName: string;
+  watermarkLabel: string;
+}
+
+const StealthYouTubeLiveClassroom: React.FC<StealthYouTubeLiveClassroomProps> = ({
+  session,
+  youtubeVideoId,
+  isTeacher,
+  userId,
+  userName,
+  watermarkLabel,
+}) => {
+  const router = useRouter();
+  const [bottomTab, setBottomTab] = useState<BottomTab>('chat');
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+
+  useEffect(() => {
+    const channel = supabase.channel(`yt-classroom-chat-${session.id}`, {
+      config: { broadcast: { self: false } },
+    });
+
+    channel
+      .on('broadcast', { event: 'chat' }, (payload) => {
+        const msg = payload.payload as ChatMessage;
+        if (msg?.id && msg?.text) {
+          setMessages((prev) => [...prev.slice(-150), msg]);
+        }
+      })
+      .subscribe();
+
+    channelRef.current = channel;
+    return () => {
+      supabase.removeChannel(channel);
+      channelRef.current = null;
+    };
+  }, [session.id]);
+
+  const handleSendChat = async () => {
+    const trimmed = chatInput.trim();
+    if (!trimmed) return;
+
+    const msgObj: ChatMessage = {
+      id: `${userId}-${Date.now()}`,
+      senderIdentity: userId,
+      senderName: userName,
+      senderRole: isTeacher ? 'teacher' : 'viewer',
+      text: trimmed,
+      sentAt: Date.now(),
+    };
+
+    setChatInput('');
+    setMessages((prev) => [...prev.slice(-150), msgObj]);
+    await channelRef.current?.send({
+      type: 'broadcast',
+      event: 'chat',
+      payload: msgObj,
+    });
+  };
+
+  const handleEndOrLeave = () => {
+    if (isTeacher) {
+      Alert.alert(
+        'End Live Class?',
+        'Choose whether to leave temporarily or mark this live session as ended.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Just Leave', onPress: () => router.back() },
+          {
+            text: 'End Session',
+            style: 'destructive',
+            onPress: async () => {
+              await api.post('/api/livekit/rooms/end', {
+                sessionId: session.id,
+              });
+              router.back();
+            },
+          },
+        ],
+      );
+      return;
+    }
+    router.back();
+  };
+
+  return (
+    <SafeAreaView className="flex-1 bg-slate-950" edges={['top']}>
+      {/* Header */}
+      <View className="flex-row items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-2.5">
+        <View className="flex-1 flex-row items-center gap-2.5 pr-2">
+          <Pressable
+            onPress={handleEndOrLeave}
+            className="h-8 w-8 items-center justify-center rounded-xl bg-slate-800"
+          >
+            <ArrowLeft color="#FFFFFF" size={16} />
+          </Pressable>
+          <View className="flex-1">
+            <Text
+              numberOfLines={1}
+              className="text-sm font-extrabold text-white"
+            >
+              {session.title}
+            </Text>
+            <View className="flex-row items-center gap-1.5">
+              <Radio color="#EF4444" size={11} />
+              <Text className="text-[10px] font-extrabold uppercase text-red-400">
+                LIVE CLASSROOM
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <Pressable
+          onPress={handleEndOrLeave}
+          className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3 py-1.5"
+        >
+          <PhoneOff color="#FFFFFF" size={13} />
+          <Text className="text-[11px] font-extrabold text-white">
+            {isTeacher ? 'End' : 'Leave'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* Masked Stealth YouTube Live Player */}
+      <StealthYouTubePlayer
+        videoId={youtubeVideoId}
+        watermarkLabel={watermarkLabel}
+        isLive={true}
+        height={225}
+      />
+
+      {/* Native Interactive Bottom Panel: Live Chat + Live Polls */}
+      <KeyboardAvoidingView
+        className="flex-1 bg-brand-paper"
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View className="flex-row border-b border-brand-border bg-white px-3 pt-2">
+          <Pressable
+            onPress={() => setBottomTab('chat')}
+            className={`flex-1 flex-row items-center justify-center gap-1.5 border-b-2 pb-2.5 ${
+              bottomTab === 'chat'
+                ? 'border-brand-crimson'
+                : 'border-transparent'
+            }`}
+          >
+            <MessageSquare
+              color={bottomTab === 'chat' ? '#D9232D' : '#64748B'}
+              size={15}
+            />
+            <Text
+              className={`text-xs font-extrabold ${
+                bottomTab === 'chat'
+                  ? 'text-brand-crimson'
+                  : 'text-brand-muted'
+              }`}
+            >
+              Live Chat ({messages.length})
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setBottomTab('polls')}
+            className={`flex-1 flex-row items-center justify-center gap-1.5 border-b-2 pb-2.5 ${
+              bottomTab === 'polls'
+                ? 'border-brand-crimson'
+                : 'border-transparent'
+            }`}
+          >
+            <BarChart2
+              color={bottomTab === 'polls' ? '#D9232D' : '#64748B'}
+              size={15}
+            />
+            <Text
+              className={`text-xs font-extrabold ${
+                bottomTab === 'polls'
+                  ? 'text-brand-crimson'
+                  : 'text-brand-muted'
+              }`}
+            >
+              Live Polls
+            </Text>
+          </Pressable>
+        </View>
+
+        {bottomTab === 'chat' ? (
+          <View className="flex-1">
+            <FlatList
+              data={messages}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={{ padding: 12, flexGrow: 1 }}
+              ListEmptyComponent={
+                <View className="flex-1 items-center justify-center py-8">
+                  <MessageSquare color="#94A3B8" size={26} />
+                  <Text className="mt-2 text-xs font-bold text-brand-muted">
+                    Ask doubts or interact with your live class!
+                  </Text>
+                </View>
+              }
+              renderItem={({ item }) => (
+                <View className="mb-2 rounded-2xl border border-brand-border bg-white px-3.5 py-2.5">
+                  <View className="flex-row items-center gap-1.5">
+                    <Text className="text-xs font-extrabold text-brand-ink">
+                      {item.senderName}
+                    </Text>
+                    {item.senderRole === 'teacher' ? (
+                      <View className="rounded bg-brand-crimson px-1.5 py-0.5">
+                        <Text className="text-[9px] font-extrabold text-white">
+                          TEACHER
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text className="mt-1 text-xs leading-4 text-slate-700">
+                    {item.text}
+                  </Text>
+                </View>
+              )}
+            />
+
+            <View className="flex-row items-center gap-2 border-t border-brand-border bg-white px-3 py-2.5">
+              <TextInput
+                className="flex-1 rounded-2xl border border-brand-border bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-brand-ink"
+                placeholder="Type your doubt or message..."
+                placeholderTextColor="#94A3B8"
+                value={chatInput}
+                onChangeText={setChatInput}
+                onSubmitEditing={handleSendChat}
+                returnKeyType="send"
+              />
+              <Pressable
+                onPress={handleSendChat}
+                className="h-10 w-10 items-center justify-center rounded-2xl bg-brand-crimson"
+              >
+                <Send color="#FFFFFF" size={16} />
+              </Pressable>
+            </View>
+          </View>
+        ) : (
+          <LivePollCard
+            sessionId={session.id}
+            userId={userId}
+            isTeacher={isTeacher}
+          />
+        )}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+};
+
+// ============================================================================
+// LIVEKIT TWO-WAY STAGE + AUDIENCE CLASSROOM
+// ============================================================================
 
 interface ClassroomRoomContentProps {
   session: LiveSession;
@@ -306,7 +667,6 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
   const [busyIdentity, setBusyIdentity] = useState<string | null>(null);
   const [stageNotice, setStageNotice] = useState<string | null>(null);
 
-  // Detect live promotion / demotion by Teacher (`RoomServiceClient.updateParticipant`)
   useEffect(() => {
     if (isTeacher) return;
 
@@ -323,7 +683,6 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
     prevCanPublishRef.current = canPublish;
   }, [canPublish, isTeacher, localParticipant]);
 
-  // LiveKit DataChannel: Classroom Chat
   const { send: sendChatData } = useDataChannel('classroom-chat', (msg) => {
     try {
       const parsed = JSON.parse(decodeUtf8(msg.payload)) as ChatMessage;
@@ -333,7 +692,6 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
     }
   });
 
-  // LiveKit DataChannel: Raise Hand Queue
   const { send: sendHandData } = useDataChannel('raise-hand', (msg) => {
     try {
       const packet = JSON.parse(decodeUtf8(msg.payload)) as RaiseHandPacket;
@@ -360,12 +718,14 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
     }
   });
 
-  // Currently promoted stage speakers (excluding teacher)
   const activeSpeakers = useMemo<StageSpeakerItem[]>(() => {
     return participants
       .filter((p) => {
         const pRole = getParticipantStageRole(p);
-        return pRole === 'speaker' || (pRole !== 'teacher' && p.permissions?.canPublish);
+        return (
+          pRole === 'speaker' ||
+          (pRole !== 'teacher' && p.permissions?.canPublish)
+        );
       })
       .map((p) => ({
         identity: p.identity,
@@ -469,10 +829,9 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
             text: 'End Session',
             style: 'destructive',
             onPress: async () => {
-              await supabase
-                .from('live_sessions')
-                .update({ status: 'ended' })
-                .eq('id', session.id);
+              await api.post('/api/livekit/rooms/end', {
+                sessionId: session.id,
+              });
               router.back();
             },
           },
@@ -534,9 +893,8 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
         </Pressable>
       </View>
 
-      {/* Main Split Body (Portrait: Top/Bottom, Landscape: Left/Right) */}
+      {/* Main Split Body */}
       <View className={`flex-1 ${isLandscape ? 'flex-row' : 'flex-col'}`}>
-        {/* Video Stage + Control Bar */}
         <View
           className={
             isLandscape ? 'w-[58%] border-r border-slate-800' : 'w-full'
@@ -568,7 +926,6 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
             </Pressable>
           ) : null}
 
-          {/* Action Controls Bar */}
           <View className="flex-row items-center justify-between border-y border-slate-800 bg-slate-900 px-3 py-2.5">
             {isTeacher || canPublish ? (
               <View className="flex-row items-center gap-2">
@@ -656,7 +1013,6 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
           className="flex-1 bg-brand-paper"
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          {/* Tab Switcher */}
           <View className="flex-row border-b border-brand-border bg-white px-3 pt-2">
             <Pressable
               onPress={() => setBottomTab('chat')}
@@ -777,7 +1133,6 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
         </KeyboardAvoidingView>
       </View>
 
-      {/* Teacher Raise Hand & Stage Management Sheet */}
       {isTeacher ? (
         <RaiseHandSheet
           visible={showHandsSheet}

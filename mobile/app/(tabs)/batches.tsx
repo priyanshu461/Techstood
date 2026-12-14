@@ -1,15 +1,16 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
   Text,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { BookOpen, PlayCircle, PlusCircle, Radio } from 'lucide-react-native';
+import { BookOpen, PlayCircle, Radio, UserCheck } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { Course } from '@/types';
@@ -21,28 +22,55 @@ export default function MyBatchesScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
-  const isTeacherOrAdmin =
-    profile?.role === 'teacher' || profile?.role === 'admin';
+  const role = profile?.role ?? 'student';
+  const isAdmin = role === 'admin';
+  const isTeacher = role === 'teacher';
 
   const loadBatches = useCallback(async () => {
-    if (!profile?.id) return;
     try {
-      if (isTeacherOrAdmin) {
-        const query = supabase
+      if (!profile?.id) {
+        setBatches([]);
+        return;
+      }
+
+      if (isAdmin) {
+        const { data } = await supabase
           .from('courses')
-          .select('*')
+          .select(
+            'id, title, description, thumbnail_url, price, teacher_id, is_published, created_at, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
+          )
           .order('created_at', { ascending: false });
+        setBatches((data as unknown as Course[]) ?? []);
+      } else if (isTeacher) {
+        const [{ data: leadData }, { data: coData }] = await Promise.all([
+          supabase
+            .from('courses')
+            .select('*')
+            .eq('teacher_id', profile.id)
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('course_teachers')
+            .select('course:courses(*)')
+            .eq('teacher_id', profile.id),
+        ]);
 
-        if (profile.role === 'teacher') {
-          query.eq('teacher_id', profile.id);
+        const merged = new Map<string, Course>();
+        for (const c of (leadData as Course[]) ?? []) {
+          merged.set(c.id, c);
         }
-
-        const { data } = await query;
-        setBatches((data as Course[]) ?? []);
+        for (const row of (coData as unknown as Array<{ course: Course | null }>) ??
+          []) {
+          if (row.course) {
+            merged.set(row.course.id, row.course);
+          }
+        }
+        setBatches(Array.from(merged.values()));
       } else {
         const { data } = await supabase
           .from('enrollments')
-          .select('course:courses(*)')
+          .select(
+            'course:courses(id, title, description, thumbnail_url, price, teacher_id, is_published, created_at, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url))',
+          )
           .eq('user_id', profile.id)
           .eq('status', 'active')
           .order('enrolled_at', { ascending: false });
@@ -58,25 +86,31 @@ export default function MyBatchesScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [isTeacherOrAdmin, profile?.id, profile?.role]);
+  }, [isAdmin, isTeacher, profile?.id]);
 
-  useEffect(() => {
-    loadBatches();
-  }, [loadBatches]);
+  useFocusEffect(
+    useCallback(() => {
+      loadBatches();
+    }, [loadBatches]),
+  );
 
   const togglePublish = async (course: Course) => {
+    if (!isAdmin) return;
     const { error } = await supabase
       .from('courses')
       .update({ is_published: !course.is_published })
       .eq('id', course.id);
 
-    if (!error) {
-      setBatches((prev) =>
-        prev.map((c) =>
-          c.id === course.id ? { ...c, is_published: !c.is_published } : c,
-        ),
-      );
+    if (error) {
+      Alert.alert('Update Error', error.message);
+      return;
     }
+
+    setBatches((prev) =>
+      prev.map((c) =>
+        c.id === course.id ? { ...c, is_published: !c.is_published } : c,
+      ),
+    );
   };
 
   return (
@@ -84,23 +118,20 @@ export default function MyBatchesScreen() {
       <View className="flex-row items-center justify-between border-b border-brand-border bg-white px-4 py-3.5">
         <View>
           <Text className="text-xl font-extrabold text-brand-ink">
-            {isTeacherOrAdmin ? 'Manage Batches' : 'My Batches'}
+            {isAdmin
+              ? 'All Platform Batches'
+              : isTeacher
+                ? 'Assigned Batches'
+                : 'My Batches'}
           </Text>
           <Text className="text-xs font-medium text-brand-muted">
-            {isTeacherOrAdmin
-              ? 'Courses you teach or administer'
-              : 'Active enrolled courses & live classes'}
+            {isAdmin
+              ? 'Manage & publish institute batches'
+              : isTeacher
+                ? 'Batches assigned to you by Admin'
+                : 'Active enrolled batches & live classes'}
           </Text>
         </View>
-        {isTeacherOrAdmin ? (
-          <Pressable
-            onPress={() => router.push('/studio')}
-            className="flex-row items-center gap-1.5 rounded-xl bg-brand-crimson px-3 py-2"
-          >
-            <PlusCircle color="#FFFFFF" size={15} />
-            <Text className="text-xs font-extrabold text-white">New Batch</Text>
-          </Pressable>
-        ) : null}
       </View>
 
       <ScrollView
@@ -125,25 +156,29 @@ export default function MyBatchesScreen() {
           <View className="items-center rounded-3xl border border-brand-border bg-white p-8">
             <BookOpen color="#94A3B8" size={36} />
             <Text className="mt-3 text-base font-extrabold text-brand-ink">
-              {isTeacherOrAdmin
-                ? 'No Created Batches Yet'
-                : 'No Enrolled Batches Yet'}
+              {isAdmin
+                ? 'No Batches Created Yet'
+                : isTeacher
+                  ? 'No Batches Assigned Yet'
+                  : 'No Enrolled Batches Yet'}
             </Text>
             <Text className="mt-1 text-center text-xs leading-5 text-brand-muted">
-              {isTeacherOrAdmin
-                ? 'Open Teacher Studio to create your first course and live session.'
-                : 'Browse Featured Batches on Home and enroll to unlock live classes & VOD.'}
+              {isAdmin
+                ? 'Create a batch and assign a teacher from the Admin Dashboard.'
+                : isTeacher
+                  ? 'An administrator will assign batches to you. You will receive a notification once assigned.'
+                  : 'Browse Featured Batches on Home and enroll to unlock live classes, lectures, and PDFs.'}
             </Text>
-            <Pressable
-              onPress={() =>
-                router.push(isTeacherOrAdmin ? '/studio' : '/(tabs)')
-              }
-              className="mt-4 rounded-xl bg-brand-crimson px-5 py-3"
-            >
-              <Text className="text-xs font-extrabold uppercase text-white">
-                {isTeacherOrAdmin ? 'Open Studio' : 'Explore Batches'}
-              </Text>
-            </Pressable>
+            {!isTeacher ? (
+              <Pressable
+                onPress={() => router.push('/(tabs)')}
+                className="mt-4 rounded-xl bg-brand-crimson px-5 py-3"
+              >
+                <Text className="text-xs font-extrabold uppercase text-white">
+                  {isAdmin ? 'Open Admin Panel' : 'Explore Batches'}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : (
           batches.map((course) => (
@@ -162,6 +197,14 @@ export default function MyBatchesScreen() {
                   >
                     {course.description || 'Complete live + recorded preparation'}
                   </Text>
+                  {course.teacher?.full_name ? (
+                    <View className="mt-2 flex-row items-center gap-1">
+                      <UserCheck color="#64748B" size={13} />
+                      <Text className="text-[11px] font-semibold text-slate-600">
+                        Faculty: {course.teacher.full_name}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
 
                 <View
@@ -171,7 +214,9 @@ export default function MyBatchesScreen() {
                 >
                   <Text
                     className={`text-[10px] font-extrabold uppercase ${
-                      course.is_published ? 'text-brand-success' : 'text-amber-700'
+                      course.is_published
+                        ? 'text-brand-success'
+                        : 'text-amber-700'
                     }`}
                   >
                     {course.is_published ? 'Published' : 'Draft'}
@@ -186,11 +231,11 @@ export default function MyBatchesScreen() {
                 >
                   <PlayCircle color="#FFFFFF" size={15} />
                   <Text className="text-xs font-extrabold text-white">
-                    Open Classroom & VOD
+                    {isTeacher ? 'Manage Content' : 'Open Batch'}
                   </Text>
                 </Pressable>
 
-                {isTeacherOrAdmin ? (
+                {isAdmin ? (
                   <Pressable
                     onPress={() => togglePublish(course)}
                     className="flex-row items-center justify-center gap-1 rounded-xl border border-brand-border bg-slate-50 px-3.5 py-2.5"
@@ -198,6 +243,21 @@ export default function MyBatchesScreen() {
                     <Radio color="#D9232D" size={14} />
                     <Text className="text-xs font-extrabold text-brand-ink">
                       {course.is_published ? 'Unpublish' : 'Publish'}
+                    </Text>
+                  </Pressable>
+                ) : isTeacher ? (
+                  <Pressable
+                    onPress={() =>
+                      router.push({
+                        pathname: '/studio',
+                        params: { tab: 'live', courseId: course.id },
+                      })
+                    }
+                    className="flex-row items-center justify-center gap-1 rounded-xl bg-brand-crimson px-3.5 py-2.5"
+                  >
+                    <Radio color="#FFFFFF" size={14} />
+                    <Text className="text-xs font-extrabold text-white">
+                      Studio
                     </Text>
                   </Pressable>
                 ) : null}

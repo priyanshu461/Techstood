@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import {
   createLiveKitRoom,
   generateLiveKitToken,
+  isLiveKitConfigured,
   updateStageParticipantRole,
 } from '../config/livekit.js';
 import { supabaseAdmin } from '../config/supabase.js';
@@ -13,14 +14,11 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
 import type { LiveSession, StageRole } from '../types/index.js';
+import { isTeacherAssignedToCourse } from '../utils/courseAccess.js';
 
 export const livekitRouter = Router();
 
-const createRoomSchema = z.object({
-  sessionId: z.string().uuid(),
-});
-
-const tokenRequestSchema = z.object({
+const sessionIdSchema = z.object({
   sessionId: z.string().uuid(),
 });
 
@@ -30,9 +28,33 @@ const stageRoleSchema = z.object({
   role: z.enum(['viewer', 'speaker']),
 });
 
+const recordAttendanceCheckIn = async (params: {
+  sessionId: string;
+  courseId: string;
+  userId: string;
+  role: string;
+}) => {
+  try {
+    await supabaseAdmin.from('session_attendance').upsert(
+      {
+        session_id: params.sessionId,
+        course_id: params.courseId,
+        user_id: params.userId,
+        role: params.role,
+        last_seen_at: new Date().toISOString(),
+        status: 'present',
+      },
+      { onConflict: 'session_id,user_id' },
+    );
+  } catch {
+    // Non-blocking if attendance table migration has not been applied yet
+  }
+};
+
 /**
  * POST /api/livekit/rooms
- * Creates/activates a LiveKit room for a live session and marks it live (Teacher/Admin).
+ * Creates/activates a LiveKit room (or marks a Stealth YouTube Live session as live)
+ * and records faculty check-in.
  */
 livekitRouter.post(
   '/rooms',
@@ -40,16 +62,19 @@ livekitRouter.post(
   requireRole('teacher', 'admin'),
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const parsed = createRoomSchema.safeParse(req.body);
+      const parsed = sessionIdSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.flatten() });
         return;
       }
 
+      const user = req.user!;
       const { sessionId } = parsed.data;
       const { data: session, error: sessionErr } = await supabaseAdmin
         .from('live_sessions')
-        .select('id, course_id, title, livekit_room_name, status')
+        .select(
+          'id, course_id, title, livekit_room_name, stream_provider, youtube_video_id, status',
+        )
         .eq('id', sessionId)
         .single<LiveSession>();
 
@@ -58,11 +83,63 @@ livekitRouter.post(
         return;
       }
 
-      const roomName =
-        session.livekit_room_name ?? `session-${session.id}`;
+      if (user.role === 'teacher') {
+        const assigned = await isTeacherAssignedToCourse(
+          user.id,
+          session.course_id,
+        );
+        if (!assigned) {
+          res.status(403).json({
+            error: 'Forbidden: you are not assigned as faculty for this batch',
+          });
+          return;
+        }
+      }
 
-      if (env.livekitUrl && env.livekitApiKey && env.livekitApiSecret) {
-        await createLiveKitRoom(roomName);
+      const streamProvider = session.stream_provider ?? 'livekit';
+      if (streamProvider === 'youtube') {
+        if (!session.youtube_video_id) {
+          res.status(400).json({
+            error: 'Missing YouTube Video ID for this live stream',
+          });
+          return;
+        }
+
+        const { error: ytUpdateErr } = await supabaseAdmin
+          .from('live_sessions')
+          .update({ status: 'live' })
+          .eq('id', session.id);
+
+        if (ytUpdateErr) {
+          throw ytUpdateErr;
+        }
+
+        await recordAttendanceCheckIn({
+          sessionId: session.id,
+          courseId: session.course_id,
+          userId: user.id,
+          role: user.role,
+        });
+
+        res.json({
+          sessionId: session.id,
+          streamProvider: 'youtube',
+          youtubeVideoId: session.youtube_video_id,
+          roomName: '',
+          url: '',
+          status: 'live',
+        });
+        return;
+      }
+
+      const roomName = session.livekit_room_name || `session-${session.id}`;
+
+      if (isLiveKitConfigured()) {
+        try {
+          await createLiveKitRoom(roomName);
+        } catch (lkErr) {
+          console.warn('[LiveKit] createRoom warning:', lkErr);
+        }
       }
 
       const { error: updateErr } = await supabaseAdmin
@@ -74,10 +151,19 @@ livekitRouter.post(
         throw updateErr;
       }
 
+      await recordAttendanceCheckIn({
+        sessionId: session.id,
+        courseId: session.course_id,
+        userId: user.id,
+        role: user.role,
+      });
+
       res.json({
         sessionId: session.id,
+        streamProvider: 'livekit',
+        youtubeVideoId: null,
         roomName,
-        url: env.livekitUrl,
+        url: env.livekitUrl.trim(),
         status: 'live',
       });
     } catch (err) {
@@ -87,17 +173,73 @@ livekitRouter.post(
 );
 
 /**
+ * POST /api/livekit/rooms/end
+ * Marks a live session as ended (Assigned Teacher / Admin).
+ */
+livekitRouter.post(
+  '/rooms/end',
+  requireAuth,
+  requireRole('teacher', 'admin'),
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = sessionIdSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.flatten() });
+        return;
+      }
+
+      const user = req.user!;
+      const { data: session } = await supabaseAdmin
+        .from('live_sessions')
+        .select('id, course_id')
+        .eq('id', parsed.data.sessionId)
+        .single<{ id: string; course_id: string }>();
+
+      if (!session) {
+        res.status(404).json({ error: 'Live session not found' });
+        return;
+      }
+
+      if (user.role === 'teacher') {
+        const assigned = await isTeacherAssignedToCourse(
+          user.id,
+          session.course_id,
+        );
+        if (!assigned) {
+          res.status(403).json({
+            error: 'Forbidden: you are not assigned to this batch',
+          });
+          return;
+        }
+      }
+
+      const { error } = await supabaseAdmin
+        .from('live_sessions')
+        .update({ status: 'ended' })
+        .eq('id', session.id);
+
+      if (error) {
+        throw error;
+      }
+
+      res.json({ sessionId: session.id, status: 'ended' });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
  * POST /api/livekit/tokens
- * Generates a LiveKit JWT token:
- * - Students: `canPublish: false` (`viewer`)
- * - Teachers/Admins: `canPublish: true` (`teacher`)
+ * Verifies batch enrollment / faculty access, records check-in attendance,
+ * and returns either LiveKit credentials or Stealth YouTube stream metadata.
  */
 livekitRouter.post(
   '/tokens',
   requireAuth,
   async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const parsed = tokenRequestSchema.safeParse(req.body);
+      const parsed = sessionIdSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({ error: parsed.error.flatten() });
         return;
@@ -106,7 +248,9 @@ livekitRouter.post(
       const user = req.user!;
       const { data: session, error: sessionErr } = await supabaseAdmin
         .from('live_sessions')
-        .select('id, course_id, title, livekit_room_name, status')
+        .select(
+          'id, course_id, title, livekit_room_name, stream_provider, youtube_video_id, status',
+        )
         .eq('id', parsed.data.sessionId)
         .single<LiveSession>();
 
@@ -115,12 +259,26 @@ livekitRouter.post(
         return;
       }
 
-      const roomName =
-        session.livekit_room_name ?? `session-${session.id}`;
+      if (session.status === 'ended') {
+        res.status(400).json({ error: 'This live class has already ended.' });
+        return;
+      }
 
       let stageRole: StageRole = 'viewer';
 
-      if (user.role === 'teacher' || user.role === 'admin') {
+      if (user.role === 'admin') {
+        stageRole = 'teacher';
+      } else if (user.role === 'teacher') {
+        const assigned = await isTeacherAssignedToCourse(
+          user.id,
+          session.course_id,
+        );
+        if (!assigned) {
+          res.status(403).json({
+            error: 'You are not assigned as faculty for this batch',
+          });
+          return;
+        }
         stageRole = 'teacher';
       } else {
         const { data: enrollment } = await supabaseAdmin
@@ -137,19 +295,62 @@ livekitRouter.post(
         }
       }
 
-      const token = await generateLiveKitToken({
-        roomName,
-        identity: user.id,
-        name: user.full_name || user.email,
-        role: stageRole,
+      const streamProvider = session.stream_provider ?? 'livekit';
+
+      await recordAttendanceCheckIn({
+        sessionId: session.id,
+        courseId: session.course_id,
+        userId: user.id,
+        role: user.role,
       });
 
+      if (streamProvider === 'youtube') {
+        if (!session.youtube_video_id) {
+          res.status(400).json({
+            error: 'Missing YouTube Video ID on this session.',
+          });
+          return;
+        }
+
+        res.json({
+          streamProvider: 'youtube',
+          youtubeVideoId: session.youtube_video_id,
+          token: '',
+          url: '',
+          roomName: '',
+          role: stageRole,
+          sessionId: session.id,
+          courseId: session.course_id,
+        });
+        return;
+      }
+
+      const roomName = session.livekit_room_name || `session-${session.id}`;
+      if (!session.livekit_room_name) {
+        await supabaseAdmin
+          .from('live_sessions')
+          .update({ livekit_room_name: roomName })
+          .eq('id', session.id);
+      }
+
+      const token = isLiveKitConfigured()
+        ? await generateLiveKitToken({
+            roomName,
+            identity: user.id,
+            name: user.full_name || user.email,
+            role: stageRole,
+          })
+        : `mock-token-${session.id}-${user.id}`;
+
       res.json({
+        streamProvider: 'livekit',
+        youtubeVideoId: null,
         token,
-        url: env.livekitUrl,
+        url: env.livekitUrl.trim(),
         roomName,
         role: stageRole,
         sessionId: session.id,
+        courseId: session.course_id,
       });
     } catch (err) {
       next(err);
@@ -173,20 +374,41 @@ livekitRouter.post(
         return;
       }
 
+      const user = req.user!;
       const { sessionId, participantIdentity, role } = parsed.data;
       const { data: session } = await supabaseAdmin
         .from('live_sessions')
-        .select('livekit_room_name')
+        .select('course_id, livekit_room_name')
         .eq('id', sessionId)
-        .single<{ livekit_room_name: string | null }>();
+        .single<{ course_id: string; livekit_room_name: string | null }>();
 
-      const roomName = session?.livekit_room_name ?? `session-${sessionId}`;
+      if (!session) {
+        res.status(404).json({ error: 'Live session not found' });
+        return;
+      }
 
-      await updateStageParticipantRole({
-        roomName,
-        identity: participantIdentity,
-        role,
-      });
+      if (user.role === 'teacher') {
+        const assigned = await isTeacherAssignedToCourse(
+          user.id,
+          session.course_id,
+        );
+        if (!assigned) {
+          res.status(403).json({
+            error: 'Forbidden: you are not assigned to this batch',
+          });
+          return;
+        }
+      }
+
+      const roomName = session.livekit_room_name ?? `session-${sessionId}`;
+
+      if (isLiveKitConfigured()) {
+        await updateStageParticipantRole({
+          roomName,
+          identity: participantIdentity,
+          role,
+        });
+      }
 
       res.json({
         success: true,
@@ -200,4 +422,3 @@ livekitRouter.post(
     }
   },
 );
-

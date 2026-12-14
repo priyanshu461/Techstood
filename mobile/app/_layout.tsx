@@ -13,6 +13,9 @@ export default function RootLayout() {
   const setProfile = useAuthStore((s) => s.setProfile);
   const setLoading = useAuthStore((s) => s.setLoading);
   const fetchProfile = useAuthStore((s) => s.fetchProfile);
+  const refreshUnreadNotifications = useAuthStore(
+    (s) => s.refreshUnreadNotifications,
+  );
 
   const segments = useSegments();
   const router = useRouter();
@@ -29,7 +32,10 @@ export default function RootLayout() {
         if (!active) return;
         setSession(initialSession);
         if (initialSession?.user) {
-          await fetchProfile(initialSession.user.id);
+          await Promise.all([
+            fetchProfile(initialSession.user.id, initialSession.user),
+            refreshUnreadNotifications(initialSession.user.id),
+          ]);
         }
       } finally {
         if (active) setLoading(false);
@@ -42,7 +48,10 @@ export default function RootLayout() {
       async (_event, nextSession) => {
         setSession(nextSession);
         if (nextSession?.user) {
-          await fetchProfile(nextSession.user.id);
+          await Promise.all([
+            fetchProfile(nextSession.user.id, nextSession.user),
+            refreshUnreadNotifications(nextSession.user.id),
+          ]);
         } else {
           setProfile(null);
         }
@@ -53,7 +62,13 @@ export default function RootLayout() {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [fetchProfile, setLoading, setProfile, setSession]);
+  }, [
+    fetchProfile,
+    refreshUnreadNotifications,
+    setLoading,
+    setProfile,
+    setSession,
+  ]);
 
   useEffect(() => {
     if (isLoading) return;
@@ -82,8 +97,10 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="course/[courseId]" />
         <Stack.Screen name="course/player" />
+        <Stack.Screen name="course/test/[testId]" />
         <Stack.Screen name="classroom/[sessionId]" />
         <Stack.Screen name="studio/index" />
+        <Stack.Screen name="notifications/index" />
       </Stack>
     </>
   );

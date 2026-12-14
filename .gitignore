@@ -18,8 +18,8 @@ ios/
 
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Build / Logs
 backend/dist/

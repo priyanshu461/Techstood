@@ -1,0 +1,19 @@
+# @generated expo-cli sync-2b81b286409207a5da26e14c78851eb30d8ccbdb
+node_modules/
+.expo/
+dist/
+web-build/
+android/
+ios/
+.env
+.env.*
+!.env.example
+expo-env.d.ts
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+*.log
+# @end expo-cli
