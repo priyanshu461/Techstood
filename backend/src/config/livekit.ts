@@ -22,12 +22,22 @@ export const isLiveKitConfigured = (): boolean =>
       env.livekitApiSecret.trim(),
   );
 
-export const getRoomServiceClient = (): RoomServiceClient => {
+export const assertValidLiveKitCredentials = (): void => {
   if (!isLiveKitConfigured()) {
     throw new Error(
-      'LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET must be configured.',
+      'LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET must be configured on the backend.',
     );
   }
+  const secret = env.livekitApiSecret.trim();
+  if (secret.includes('\u2022') || secret.includes('*') || secret.length < 16) {
+    throw new Error(
+      'LIVEKIT_API_SECRET appears masked (contains bullet dots/asterisks) or invalid. Click Reveal/Copy in LiveKit Cloud Dashboard -> Settings -> Keys and update LIVEKIT_API_SECRET.',
+    );
+  }
+};
+
+export const getRoomServiceClient = (): RoomServiceClient => {
+  assertValidLiveKitCredentials();
   if (!roomServiceClient) {
     roomServiceClient = new RoomServiceClient(
       getLiveKitHttpUrl(),
@@ -71,11 +81,7 @@ export const generateLiveKitToken = async (params: {
   name: string;
   role: StageRole;
 }): Promise<string> => {
-  if (!env.livekitApiKey.trim() || !env.livekitApiSecret.trim()) {
-    throw new Error(
-      'LIVEKIT_API_KEY and LIVEKIT_API_SECRET must be configured.',
-    );
-  }
+  assertValidLiveKitCredentials();
 
   const token = new AccessToken(
     env.livekitApiKey.trim(),

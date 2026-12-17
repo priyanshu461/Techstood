@@ -2,6 +2,7 @@ import { Router, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import {
+  assertValidLiveKitCredentials,
   createLiveKitRoom,
   generateLiveKitToken,
   isLiveKitConfigured,
@@ -134,12 +135,16 @@ livekitRouter.post(
 
       const roomName = session.livekit_room_name || `session-${session.id}`;
 
-      if (isLiveKitConfigured()) {
-        try {
-          await createLiveKitRoom(roomName);
-        } catch (lkErr) {
-          console.warn('[LiveKit] createRoom warning:', lkErr);
-        }
+      assertValidLiveKitCredentials();
+      try {
+        await createLiveKitRoom(roomName);
+      } catch (lkErr) {
+        const msg =
+          lkErr instanceof Error ? lkErr.message : 'LiveKit createRoom failed';
+        res.status(502).json({
+          error: `LiveKit Cloud connection failed (${msg}). Verify LIVEKIT_URL, LIVEKIT_API_KEY, and revealed LIVEKIT_API_SECRET.`,
+        });
+        return;
       }
 
       const { error: updateErr } = await supabaseAdmin
@@ -333,14 +338,13 @@ livekitRouter.post(
           .eq('id', session.id);
       }
 
-      const token = isLiveKitConfigured()
-        ? await generateLiveKitToken({
-            roomName,
-            identity: user.id,
-            name: user.full_name || user.email,
-            role: stageRole,
-          })
-        : `mock-token-${session.id}-${user.id}`;
+      assertValidLiveKitCredentials();
+      const token = await generateLiveKitToken({
+        roomName,
+        identity: user.id,
+        name: user.full_name || user.email,
+        role: stageRole,
+      });
 
       res.json({
         streamProvider: 'livekit',

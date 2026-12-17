@@ -315,6 +315,28 @@ export default function ClassroomScreen() {
     );
   }
 
+  if (Platform.OS === 'web') {
+    return (
+      <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
+        <ShieldAlert color="#F59E0B" size={38} />
+        <Text className="mt-3 text-center text-lg font-extrabold text-white">
+          Use Android / iOS App for Two-Way LiveKit Class
+        </Text>
+        <Text className="mt-2 max-w-md text-center text-xs leading-5 text-slate-300">
+          Interactive two-way WebRTC LiveKit classes run natively inside the
+          TechStood Android/iOS mobile app. On Desktop Web, scheduled Stealth
+          YouTube Live classes play automatically with Live Chat and Live Polls.
+        </Text>
+        <Pressable
+          onPress={() => router.back()}
+          className="mt-5 rounded-xl bg-brand-crimson px-5 py-3"
+        >
+          <Text className="text-xs font-extrabold text-white">Go Back</Text>
+        </Pressable>
+      </SafeAreaView>
+    );
+  }
+
   if (!webrtcReady) {
     return (
       <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
@@ -769,6 +791,31 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
         name: p.name || p.identity,
       }));
   }, [participants]);
+
+  // Keep teacher's raised-hand queue synced with active room participants (drop departed/promoted users)
+  useEffect(() => {
+    const presentIds = new Set(participants.map((p) => p.identity));
+    const speakerIds = new Set(activeSpeakers.map((s) => s.identity));
+    setRaisedHands((prev) =>
+      prev.filter((item) => presentIds.has(item.identity) && !speakerIds.has(item.identity)),
+    );
+  }, [activeSpeakers, participants]);
+
+  // Re-broadcast raised hand state periodically while raised so late-joining teachers still see it
+  useEffect(() => {
+    if (isTeacher || !handRaised || canPublish) return;
+    const interval = setInterval(() => {
+      const packet: RaiseHandPacket = {
+        type: 'raise_hand',
+        action: 'raise',
+        identity: userId,
+        name: userName,
+        raisedAt: Date.now(),
+      };
+      void sendHandData(encodeUtf8(JSON.stringify(packet)), { reliable: true });
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [canPublish, handRaised, isTeacher, sendHandData, userId, userName]);
 
   const handleToggleMic = async () => {
     if (!canPublish && !isTeacher) return;
