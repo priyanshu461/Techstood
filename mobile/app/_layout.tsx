@@ -1,8 +1,11 @@
 import '../global.css';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { PermissionsPromptModal } from '@/components/PermissionsPromptModal';
+import { hasShownPermissionsPrompt } from '@/lib/permissions';
+import { initPwaSupport } from '@/lib/pwa';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 
@@ -17,8 +20,19 @@ export default function RootLayout() {
     (s) => s.refreshUnreadNotifications,
   );
 
+  const [showPermissionsModal, setShowPermissionsModal] = useState(false);
+
   const segments = useSegments();
   const router = useRouter();
+
+  useEffect(() => {
+    initPwaSupport();
+    void hasShownPermissionsPrompt().then((alreadyShown) => {
+      if (!alreadyShown) {
+        setShowPermissionsModal(true);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -101,7 +115,15 @@ export default function RootLayout() {
         <Stack.Screen name="classroom/[sessionId]" />
         <Stack.Screen name="studio/index" />
         <Stack.Screen name="notifications/index" />
+        <Stack.Screen name="free-material/index" />
+        <Stack.Screen name="edit-profile/index" />
+        <Stack.Screen name="settings/index" />
+        <Stack.Screen name="legal/index" />
       </Stack>
+      <PermissionsPromptModal
+        visible={showPermissionsModal}
+        onDismiss={() => setShowPermissionsModal(false)}
+      />
     </>
   );
 }

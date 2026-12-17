@@ -1,0 +1,25 @@
+{
+  "name": "TechStood Learning",
+  "short_name": "TechStood",
+  "description": "Live interactive classes, recorded HD lectures, mock tests, and study notes on Android, iOS, and Desktop.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#D9232D",
+  "background_color": "#F8FAFC",
+  "icons": [
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

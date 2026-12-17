@@ -3,7 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -11,38 +13,54 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  AlertTriangle,
   BarChart3,
   Bell,
   BookOpen,
   CalendarCheck,
   CheckCircle2,
   ClipboardCheck,
+  Download,
   Edit3,
+  Gift,
+  Globe,
+  Image as ImageIcon,
+  Mail,
+  MessageCircle,
   PlusCircle,
   Radio,
+  Save,
   Search,
-  ShieldCheck,
+  Send,
+  Shield,
   Sparkles,
   StopCircle,
   Tag,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   Users,
   Video,
   X,
+  Youtube,
 } from 'lucide-react-native';
+import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { api } from '@/lib/api';
+import { uploadImageAssetToBucket } from '@/lib/storageUpload';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
+  AppSettings,
   Coupon,
   Course,
   CourseTeacher,
+  HomeBanner,
   LiveSession,
   Profile,
   SessionAttendance,
@@ -51,13 +69,15 @@ import type {
 
 type FilterChip = 'all' | 'free' | 'paid' | 'enrolled';
 type AdminUserFilter = 'all' | 'student' | 'teacher' | 'admin';
+type AdminTab = 'overview' | 'banners' | 'users' | 'coupons' | 'site';
 
 const USERS_PAGE_SIZE = 20;
 
 export default function HomeScreen() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= 900;
   const profile = useAuthStore((s) => s.profile);
-  const unreadNotifications = useAuthStore((s) => s.unreadNotifications);
   const fetchProfile = useAuthStore((s) => s.fetchProfile);
   const refreshUnreadNotifications = useAuthStore(
     (s) => s.refreshUnreadNotifications,
@@ -67,6 +87,11 @@ export default function HomeScreen() {
 
   const [courses, setCourses] = useState<Course[]>([]);
   const [liveSessions, setLiveSessions] = useState<LiveSession[]>([]);
+  const [homeBanners, setHomeBanners] = useState<HomeBanner[]>([]);
+  const [activeBannerIdx, setActiveBannerIdx] = useState(0);
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const [schemaMissingMsg, setSchemaMissingMsg] = useState<string | null>(null);
+
   const [enrolledIds, setEnrolledIds] = useState<Set<string>>(new Set());
   const [lessonCounts, setLessonCounts] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
@@ -136,6 +161,30 @@ export default function HomeScreen() {
   const [newCouponMaxUses, setNewCouponMaxUses] = useState('100');
   const [savingCoupon, setSavingCoupon] = useState(false);
 
+  // Admin Console Section Tabs + Banners + Site Settings State
+  const [adminTab, setAdminTab] = useState<AdminTab>('overview');
+  const [bannerTitle, setBannerTitle] = useState('');
+  const [bannerSubtitle, setBannerSubtitle] = useState('');
+  const [bannerImageUrl, setBannerImageUrl] = useState('');
+  const [bannerBadge, setBannerBadge] = useState('Featured');
+  const [bannerCourseId, setBannerCourseId] = useState('');
+  const [bannerActionUrl, setBannerActionUrl] = useState('');
+  const [uploadingBannerImg, setUploadingBannerImg] = useState(false);
+  const [savingBanner, setSavingBanner] = useState(false);
+
+  const [sitePlatformName, setSitePlatformName] = useState('TechStood');
+  const [siteTagline, setSiteTagline] = useState('');
+  const [siteEmail, setSiteEmail] = useState('');
+  const [siteWhatsapp, setSiteWhatsapp] = useState('');
+  const [siteTelegram, setSiteTelegram] = useState('');
+  const [siteYoutube, setSiteYoutube] = useState('');
+  const [siteInstagram, setSiteInstagram] = useState('');
+  const [siteWebsite, setSiteWebsite] = useState('');
+  const [siteApkUrl, setSiteApkUrl] = useState('');
+  const [sitePrivacy, setSitePrivacy] = useState('');
+  const [siteTerms, setSiteTerms] = useState('');
+  const [savingSiteSettings, setSavingSiteSettings] = useState(false);
+
   // Real-time unread notification badge listener
   useEffect(() => {
     if (!profile?.id) return;
@@ -201,6 +250,8 @@ export default function HomeScreen() {
           coursesRes,
           enrollRes,
           couponsRes,
+          bannersRes,
+          settingsRes,
         ] = await Promise.all([
           supabase
             .from('profiles')
@@ -229,7 +280,28 @@ export default function HomeScreen() {
             .from('coupons')
             .select('*')
             .order('created_at', { ascending: false }),
+          supabase
+            .from('home_banners')
+            .select('*')
+            .order('order_index', { ascending: true })
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('app_settings')
+            .select('*')
+            .eq('id', 'default')
+            .maybeSingle<AppSettings>(),
         ]);
+
+        const missingErrors = [
+          couponsRes.error?.message,
+          bannersRes.error?.message,
+          settingsRes.error?.message,
+        ].filter((msg): msg is string => Boolean(msg && msg.includes('schema cache')));
+        setSchemaMissingMsg(
+          missingErrors.length > 0
+            ? 'Database tables are missing or outdated. Run supabase/setup_all.sql in your Supabase SQL Editor to enable Banners, Site Links, Coupons, Tests, and Stealth YouTube.'
+            : null,
+        );
 
         await loadAdminUsersPage(userPage, userFilter, userSearch);
 
@@ -253,6 +325,23 @@ export default function HomeScreen() {
           0,
         );
 
+        const loadedSettings = settingsRes.data ?? null;
+        setAppSettings(loadedSettings);
+        if (loadedSettings) {
+          setSitePlatformName(loadedSettings.platform_name || 'TechStood');
+          setSiteTagline(loadedSettings.tagline ?? '');
+          setSiteEmail(loadedSettings.support_email ?? '');
+          setSiteWhatsapp(loadedSettings.whatsapp_url ?? '');
+          setSiteTelegram(loadedSettings.telegram_url ?? '');
+          setSiteYoutube(loadedSettings.youtube_url ?? '');
+          setSiteInstagram(loadedSettings.instagram_url ?? '');
+          setSiteWebsite(loadedSettings.website_url ?? '');
+          setSiteApkUrl(loadedSettings.android_apk_url ?? '');
+          setSitePrivacy(loadedSettings.privacy_policy ?? '');
+          setSiteTerms(loadedSettings.terms_of_service ?? '');
+        }
+
+        setHomeBanners((bannersRes.data as HomeBanner[]) ?? []);
         setTeachersList(teachers);
         setCourses(courseList);
         setCoupons((couponsRes.data as Coupon[]) ?? []);
@@ -337,39 +426,58 @@ export default function HomeScreen() {
       }
 
       // Default: Student marketplace
-      const [coursesRes, sessionsRes, enrollmentsRes, countsRes] =
-        await Promise.all([
-          supabase
-            .from('courses')
-            .select(
-              'id, title, description, thumbnail_url, price, teacher_id, is_published, created_at, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
-            )
-            .eq('is_published', true)
-            .order('created_at', { ascending: false }),
-          supabase
-            .from('live_sessions')
-            .select(
-              'id, course_id, title, livekit_room_name, scheduled_at, status, recording_url, course:courses(id, title, thumbnail_url)',
-            )
-            .in('status', ['live', 'scheduled'])
-            .order('scheduled_at', { ascending: true })
-            .limit(10),
-          profile?.id
-            ? supabase
-                .from('enrollments')
-                .select('course_id')
-                .eq('user_id', profile.id)
-                .eq('status', 'active')
-            : Promise.resolve({ data: [] as Array<{ course_id: string }> }),
-          api
-            .get<{ lessonCounts: Record<string, number> }>(
-              '/api/videos/course-counts',
-            )
-            .catch(() => ({ lessonCounts: {} })),
-        ]);
+      const [
+        coursesRes,
+        sessionsRes,
+        enrollmentsRes,
+        countsRes,
+        bannersRes,
+        settingsRes,
+      ] = await Promise.all([
+        supabase
+          .from('courses')
+          .select(
+            'id, title, description, thumbnail_url, price, teacher_id, is_published, created_at, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
+          )
+          .eq('is_published', true)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('live_sessions')
+          .select(
+            'id, course_id, title, livekit_room_name, scheduled_at, status, recording_url, course:courses(id, title, thumbnail_url)',
+          )
+          .in('status', ['live', 'scheduled'])
+          .order('scheduled_at', { ascending: true })
+          .limit(10),
+        profile?.id
+          ? supabase
+              .from('enrollments')
+              .select('course_id')
+              .eq('user_id', profile.id)
+              .eq('status', 'active')
+          : Promise.resolve({ data: [] as Array<{ course_id: string }> }),
+        api
+          .get<{ lessonCounts: Record<string, number> }>(
+            '/api/videos/course-counts',
+          )
+          .catch(() => ({ lessonCounts: {} })),
+        supabase
+          .from('home_banners')
+          .select('*')
+          .eq('is_active', true)
+          .order('order_index', { ascending: true })
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('app_settings')
+          .select('*')
+          .eq('id', 'default')
+          .maybeSingle<AppSettings>(),
+      ]);
 
       setCourses((coursesRes.data as unknown as Course[]) ?? []);
       setLiveSessions((sessionsRes.data as unknown as LiveSession[]) ?? []);
+      setHomeBanners((bannersRes.data as HomeBanner[]) ?? []);
+      setAppSettings(settingsRes.data ?? null);
       setEnrolledIds(
         new Set((enrollmentsRes.data ?? []).map((row) => row.course_id)),
       );
@@ -395,22 +503,120 @@ export default function HomeScreen() {
     }, [loadDashboardData]),
   );
 
-  // Bell Button Component
-  const BellButton = () => (
-    <Pressable
-      onPress={() => router.push('/notifications' as Href)}
-      className="relative h-9 w-9 items-center justify-center rounded-xl bg-slate-100"
-    >
-      <Bell color="#0F172A" size={18} />
-      {unreadNotifications > 0 ? (
-        <View className="absolute -right-1 -top-1 min-w-[18px] items-center justify-center rounded-full bg-brand-crimson px-1 py-0.5">
-          <Text className="text-[9px] font-extrabold text-white">
-            {unreadNotifications > 9 ? '9+' : unreadNotifications}
-          </Text>
-        </View>
-      ) : null}
-    </Pressable>
-  );
+  const handlePickBannerImage = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: 'image/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (res.canceled || !res.assets?.[0]) return;
+      setUploadingBannerImg(true);
+      const url = await uploadImageAssetToBucket({
+        bucket: 'banners',
+        folder: 'home',
+        asset: res.assets[0],
+      });
+      setBannerImageUrl(url);
+      Alert.alert('Banner Photo Uploaded', 'Image URL attached automatically.');
+    } catch (err) {
+      Alert.alert(
+        'Upload Failed',
+        err instanceof Error
+          ? err.message
+          : 'Run setup_all.sql in Supabase so the banners bucket exists.',
+      );
+    } finally {
+      setUploadingBannerImg(false);
+    }
+  };
+
+  const handleSaveBanner = async () => {
+    if (!bannerTitle.trim() || !bannerImageUrl.trim()) {
+      Alert.alert(
+        'Missing Fields',
+        'Provide a Banner Title and upload or paste an Image URL.',
+      );
+      return;
+    }
+    setSavingBanner(true);
+    try {
+      const { error } = await supabase.from('home_banners').insert({
+        title: bannerTitle.trim(),
+        subtitle: bannerSubtitle.trim() || null,
+        image_url: bannerImageUrl.trim(),
+        badge_text: bannerBadge.trim() || 'Featured',
+        course_id: bannerCourseId.trim() || null,
+        action_url: bannerActionUrl.trim() || null,
+        order_index: homeBanners.length + 1,
+        is_active: true,
+      });
+      if (error) {
+        Alert.alert('Banner Error', error.message);
+        return;
+      }
+      setBannerTitle('');
+      setBannerSubtitle('');
+      setBannerImageUrl('');
+      setBannerCourseId('');
+      setBannerActionUrl('');
+      await loadDashboardData();
+      Alert.alert('Banner Published', 'Live immediately on Student Home.');
+    } finally {
+      setSavingBanner(false);
+    }
+  };
+
+  const handleToggleBanner = async (banner: HomeBanner) => {
+    const next = !banner.is_active;
+    await supabase
+      .from('home_banners')
+      .update({ is_active: next })
+      .eq('id', banner.id);
+    setHomeBanners((prev) =>
+      prev.map((b) => (b.id === banner.id ? { ...b, is_active: next } : b)),
+    );
+  };
+
+  const handleDeleteBanner = async (banner: HomeBanner) => {
+    await supabase.from('home_banners').delete().eq('id', banner.id);
+    setHomeBanners((prev) => prev.filter((b) => b.id !== banner.id));
+  };
+
+  const handleSaveSiteSettings = async () => {
+    setSavingSiteSettings(true);
+    try {
+      const { error } = await supabase.from('app_settings').upsert(
+        {
+          id: 'default',
+          platform_name: sitePlatformName.trim() || 'TechStood',
+          tagline: siteTagline.trim() || null,
+          support_email: siteEmail.trim() || null,
+          whatsapp_url: siteWhatsapp.trim() || null,
+          telegram_url: siteTelegram.trim() || null,
+          youtube_url: siteYoutube.trim() || null,
+          instagram_url: siteInstagram.trim() || null,
+          website_url: siteWebsite.trim() || null,
+          android_apk_url: siteApkUrl.trim() || null,
+          privacy_policy: sitePrivacy.trim() || undefined,
+          terms_of_service: siteTerms.trim() || undefined,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'id' },
+      );
+      if (error) {
+        Alert.alert('Save Failed', error.message);
+        return;
+      }
+      await loadDashboardData();
+      Alert.alert(
+        'Settings Saved',
+        'Connect With Us links and Legal Policies updated across all apps.',
+      );
+    } finally {
+      setSavingSiteSettings(false);
+    }
+  };
 
   // Admin Batch Modal Helpers
   const openCreateBatchModal = () => {
@@ -645,6 +851,29 @@ export default function HomeScreen() {
   };
 
   const handleAdminDeleteCourse = (course: Course) => {
+    const runDelete = async () => {
+      const { error } = await supabase
+        .from('courses')
+        .delete()
+        .eq('id', course.id);
+      if (error) {
+        Alert.alert('Delete Error', error.message);
+        return;
+      }
+      await loadDashboardData();
+    };
+
+    if (Platform.OS === 'web') {
+      if (
+        typeof window !== 'undefined' &&
+        !window.confirm(`Permanently delete "${course.title}"?`)
+      ) {
+        return;
+      }
+      void runDelete();
+      return;
+    }
+
     Alert.alert(
       'Delete Batch?',
       `Permanently delete "${course.title}" along with its live sessions and lessons?`,
@@ -653,19 +882,7 @@ export default function HomeScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
-            const { error } = await supabase
-              .from('courses')
-              .delete()
-              .eq('id', course.id);
-
-            if (error) {
-              Alert.alert('Delete Error', error.message);
-              return;
-            }
-
-            await loadDashboardData();
-          },
+          onPress: () => void runDelete(),
         },
       ],
     );
@@ -674,14 +891,22 @@ export default function HomeScreen() {
   const handleLaunchTeacherLive = async (session: LiveSession) => {
     setBusySessionId(session.id);
     try {
-      await api.post('/api/livekit/rooms', { sessionId: session.id });
+      if (session.stream_provider === 'youtube') {
+        const { error } = await supabase
+          .from('live_sessions')
+          .update({ status: 'live' })
+          .eq('id', session.id);
+        if (error) throw new Error(error.message);
+      } else {
+        await api.post('/api/livekit/rooms', { sessionId: session.id });
+      }
       router.push(`/classroom/${session.id}`);
     } catch (err) {
       Alert.alert(
         'Live Room Error',
         err instanceof Error
           ? err.message
-          : 'Could not start LiveKit room. Ensure backend is running.',
+          : 'Could not start live room. Verify backend & LiveKit configuration.',
       );
     } finally {
       setBusySessionId(null);
@@ -751,35 +976,57 @@ export default function HomeScreen() {
   }, [activeFilter, courses, enrolledIds, searchQuery]);
 
   // ============================================================================
-  // 1. ADMIN CONTROL PANEL (Super Admin / Institute Owner)
+  // 1. ADMIN CONTROL PANEL (Super Admin / Institute Owner — Mobile & Desktop)
   // ============================================================================
   if (role === 'admin') {
     return (
-      <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
-        <View className="flex-row items-center justify-between border-b border-brand-border bg-white px-4 py-3.5">
-          <View className="flex-row items-center gap-2.5">
-            <View className="h-9 w-9 items-center justify-center rounded-xl bg-brand-indigo">
-              <ShieldCheck color="#FFFFFF" size={20} />
-            </View>
-            <View>
-              <Text className="text-lg font-extrabold text-brand-ink">
-                Admin Control Panel
-              </Text>
-              <Text className="text-[11px] font-semibold text-brand-muted">
-                Institute Overview • Batches • Faculty
-              </Text>
-            </View>
-          </View>
-          <View className="flex-row items-center gap-2">
-            <BellButton />
-            <Pressable
-              onPress={openCreateBatchModal}
-              className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3 py-2"
-            >
-              <PlusCircle color="#FFFFFF" size={14} />
-              <Text className="text-xs font-extrabold text-white">Batch</Text>
-            </Pressable>
-          </View>
+      <ResponsiveShell
+        title="Admin Control Panel"
+        subtitle="Institute KPIs • Batches • Banners • Faculty • Site Settings"
+        rightSlot={
+          <Pressable
+            onPress={openCreateBatchModal}
+            className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3 py-2"
+          >
+            <PlusCircle color="#FFFFFF" size={14} />
+            <Text className="text-xs font-extrabold text-white">New Batch</Text>
+          </Pressable>
+        }
+      >
+        <View className="border-b border-slate-200 bg-white px-4 py-2.5">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {(
+              [
+                ['overview', 'Overview & Batches'],
+                ['banners', `Banners (${homeBanners.length})`],
+                ['users', 'Users & Roles'],
+                ['coupons', `Coupons (${coupons.length})`],
+                ['site', 'Site & Links'],
+              ] as const
+            ).map(([id, label]) => (
+              <Pressable
+                key={id}
+                onPress={() => setAdminTab(id)}
+                className={`rounded-full px-3.5 py-1.5 ${
+                  adminTab === id
+                    ? 'bg-brand-crimson'
+                    : 'border border-slate-200 bg-slate-50'
+                }`}
+              >
+                <Text
+                  className={`text-xs font-extrabold ${
+                    adminTab === id ? 'text-white' : 'text-slate-700'
+                  }`}
+                >
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
         </View>
 
         <ScrollView
@@ -796,345 +1043,682 @@ export default function HomeScreen() {
             />
           }
         >
-          {loading ? (
-            <View className="items-center py-12">
-              <ActivityIndicator size="large" color="#D9232D" />
-            </View>
-          ) : (
-            <>
-              {/* Executive KPI Grid */}
-              <View className="mb-5 flex-row flex-wrap gap-2.5">
-                <View className="w-[31%] rounded-2xl border border-brand-border bg-white p-3">
-                  <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
-                    Students
+          <View className="mx-auto w-full max-w-6xl">
+            {schemaMissingMsg ? (
+              <View className="mb-4 flex-row items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4">
+                <AlertTriangle color="#B45309" size={20} />
+                <View className="flex-1">
+                  <Text className="text-xs font-extrabold text-amber-900">
+                    Supabase Migration Required
                   </Text>
-                  <Text className="mt-1 text-xl font-extrabold text-brand-ink">
-                    {adminMetrics.students}
-                  </Text>
-                </View>
-                <View className="w-[31%] rounded-2xl border border-brand-border bg-white p-3">
-                  <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
-                    Teachers
-                  </Text>
-                  <Text className="mt-1 text-xl font-extrabold text-brand-ink">
-                    {adminMetrics.teachers}
-                  </Text>
-                </View>
-                <View className="w-[31%] rounded-2xl border border-brand-border bg-white p-3">
-                  <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
-                    Batches
-                  </Text>
-                  <Text className="mt-1 text-xl font-extrabold text-brand-crimson">
-                    {adminMetrics.publishedCourses}/{adminMetrics.totalCourses}
-                  </Text>
-                </View>
-                <View className="w-[48%] rounded-2xl border border-brand-border bg-white p-4">
-                  <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
-                    Active Enrollments
-                  </Text>
-                  <Text className="mt-1 text-2xl font-extrabold text-brand-indigo">
-                    {adminMetrics.enrollments}
-                  </Text>
-                </View>
-                <View className="w-[48%] rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-                  <Text className="text-[10px] font-extrabold uppercase text-emerald-700">
-                    Total Revenue
-                  </Text>
-                  <Text className="mt-1 text-2xl font-extrabold text-brand-success">
-                    ₹{adminMetrics.revenue.toLocaleString('en-IN')}
+                  <Text className="mt-0.5 text-xs leading-4 text-amber-800">
+                    {schemaMissingMsg}
                   </Text>
                 </View>
               </View>
+            ) : null}
 
-              {/* Batch Management (Admin-only Create, Assign Teacher, Publish, Delete) */}
-              <View className="mb-2.5 flex-row items-center justify-between">
-                <View className="flex-row items-center gap-1.5">
-                  <BarChart3 color="#D9232D" size={16} />
-                  <Text className="text-base font-extrabold text-brand-ink">
-                    Batch Management ({courses.length})
-                  </Text>
-                </View>
-                <Pressable onPress={openCreateBatchModal}>
-                  <Text className="text-xs font-extrabold text-brand-crimson">
-                    + Create Batch
-                  </Text>
-                </Pressable>
+            {loading ? (
+              <View className="items-center py-12">
+                <ActivityIndicator size="large" color="#D9232D" />
               </View>
-
-              {courses.length === 0 ? (
-                <View className="mb-5 rounded-2xl border border-brand-border bg-white p-5">
-                  <Text className="text-xs text-brand-muted">
-                    No batches created yet. Tap "+ Create Batch" and assign a
-                    Teacher.
-                  </Text>
-                </View>
-              ) : (
-                courses.map((course) => (
-                  <View
-                    key={course.id}
-                    className="mb-2.5 rounded-2xl border border-brand-border bg-white p-3.5"
-                  >
-                    <View className="flex-row items-start justify-between">
-                      <View className="flex-1 pr-3">
-                        <Text className="text-sm font-extrabold text-brand-ink">
-                          {course.title}
+            ) : (
+              <>
+                {adminTab === 'overview' ? (
+                  <>
+                    {/* Executive KPI Grid */}
+                    <View className="mb-5 flex-row flex-wrap gap-2.5">
+                      <View className="min-w-[140px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
+                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                          Students
                         </Text>
-                        <Text className="mt-0.5 text-[11px] font-semibold text-brand-muted">
-                          {Number(course.price) === 0
-                            ? 'FREE'
-                            : `₹${Number(course.price).toLocaleString('en-IN')}`}{' '}
-                          • Assigned: {course.teacher?.full_name || 'Unassigned'}
+                        <Text className="mt-1 text-xl font-extrabold text-brand-ink">
+                          {adminMetrics.students}
                         </Text>
                       </View>
+                      <View className="min-w-[140px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
+                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                          Teachers
+                        </Text>
+                        <Text className="mt-1 text-xl font-extrabold text-brand-ink">
+                          {adminMetrics.teachers}
+                        </Text>
+                      </View>
+                      <View className="min-w-[140px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
+                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                          Batches
+                        </Text>
+                        <Text className="mt-1 text-xl font-extrabold text-brand-crimson">
+                          {adminMetrics.publishedCourses}/
+                          {adminMetrics.totalCourses}
+                        </Text>
+                      </View>
+                      <View className="min-w-[160px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
+                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                          Enrollments
+                        </Text>
+                        <Text className="mt-1 text-xl font-extrabold text-brand-indigo">
+                          {adminMetrics.enrollments}
+                        </Text>
+                      </View>
+                      <View className="min-w-[160px] flex-1 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5">
+                        <Text className="text-[10px] font-extrabold uppercase text-emerald-700">
+                          Total Revenue
+                        </Text>
+                        <Text className="mt-1 text-xl font-extrabold text-brand-success">
+                          ₹{adminMetrics.revenue.toLocaleString('en-IN')}
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Batch Management */}
+                    <View className="mb-2.5 flex-row items-center justify-between">
                       <View className="flex-row items-center gap-1.5">
+                        <BarChart3 color="#D9232D" size={16} />
+                        <Text className="text-base font-extrabold text-brand-ink">
+                          Batch Management ({courses.length})
+                        </Text>
+                      </View>
+                      <Pressable onPress={openCreateBatchModal}>
+                        <Text className="text-xs font-extrabold text-brand-crimson">
+                          + Create Batch
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {courses.length === 0 ? (
+                      <View className="mb-5 rounded-2xl border border-brand-border bg-white p-5">
+                        <Text className="text-xs text-brand-muted">
+                          No batches created yet. Tap &quot;+ Create Batch&quot;
+                          and assign a Teacher.
+                        </Text>
+                      </View>
+                    ) : (
+                      <View className="gap-2.5 md:flex-row md:flex-wrap">
+                        {courses.map((course) => (
+                          <View
+                            key={course.id}
+                            className="rounded-2xl border border-brand-border bg-white p-3.5 md:w-[48%]"
+                          >
+                            <View className="flex-row items-start justify-between">
+                              <View className="flex-1 pr-3">
+                                <Text className="text-sm font-extrabold text-brand-ink">
+                                  {course.title}
+                                </Text>
+                                <Text className="mt-0.5 text-[11px] font-semibold text-brand-muted">
+                                  {Number(course.price) === 0
+                                    ? 'FREE'
+                                    : `₹${Number(course.price).toLocaleString('en-IN')}`}{' '}
+                                  • Assigned:{' '}
+                                  {course.teacher?.full_name || 'Unassigned'}
+                                </Text>
+                              </View>
+                              <View className="flex-row items-center gap-1.5">
+                                <Pressable
+                                  onPress={() => openFacultyModal(course)}
+                                  className="h-8 w-8 items-center justify-center rounded-xl bg-amber-50"
+                                >
+                                  <UserPlus color="#B45309" size={14} />
+                                </Pressable>
+                                <Pressable
+                                  onPress={() => openEditBatchModal(course)}
+                                  className="h-8 w-8 items-center justify-center rounded-xl bg-slate-100"
+                                >
+                                  <Edit3 color="#0F172A" size={14} />
+                                </Pressable>
+                                <Pressable
+                                  onPress={() =>
+                                    handleAdminDeleteCourse(course)
+                                  }
+                                  className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
+                                >
+                                  <Trash2 color="#D9232D" size={14} />
+                                </Pressable>
+                              </View>
+                            </View>
+
+                            <View className="mt-2.5 flex-row gap-2">
+                              <Pressable
+                                disabled={togglingCourseId === course.id}
+                                onPress={() => handleTogglePublish(course)}
+                                className={`flex-1 items-center rounded-xl py-2 ${
+                                  course.is_published
+                                    ? 'bg-emerald-50'
+                                    : 'bg-amber-50'
+                                }`}
+                              >
+                                <Text
+                                  className={`text-[11px] font-extrabold uppercase ${
+                                    course.is_published
+                                      ? 'text-brand-success'
+                                      : 'text-amber-800'
+                                  }`}
+                                >
+                                  {course.is_published
+                                    ? 'Published'
+                                    : 'Draft (Publish)'}
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() =>
+                                  router.push(`/course/${course.id}`)
+                                }
+                                className="flex-1 items-center rounded-xl bg-brand-indigo py-2"
+                              >
+                                <Text className="text-[11px] font-extrabold text-white">
+                                  Open Batch
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </>
+                ) : null}
+
+                {adminTab === 'banners' ? (
+                  <View className="gap-4">
+                    <View className="rounded-3xl border border-slate-200 bg-white p-5">
+                      <View className="flex-row items-center gap-2">
+                        <ImageIcon color="#D9232D" size={18} />
+                        <Text className="text-base font-extrabold text-brand-ink">
+                          Add Home Promotional Photo Banner
+                        </Text>
+                      </View>
+                      <Text className="mt-1 text-xs text-slate-500">
+                        Uploaded photos appear immediately inside the scrollable
+                        carousel on Student Home.
+                      </Text>
+
+                      <View className="mt-4 flex-row flex-wrap gap-2.5">
                         <Pressable
-                          onPress={() => openFacultyModal(course)}
-                          className="h-8 w-8 items-center justify-center rounded-xl bg-amber-50"
+                          onPress={handlePickBannerImage}
+                          disabled={uploadingBannerImg}
+                          className="flex-row items-center gap-2 rounded-xl bg-brand-indigo px-4 py-2.5"
                         >
-                          <UserPlus color="#B45309" size={14} />
+                          {uploadingBannerImg ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <Upload color="#FFFFFF" size={15} />
+                          )}
+                          <Text className="text-xs font-extrabold text-white">
+                            {uploadingBannerImg
+                              ? 'Uploading Photo...'
+                              : 'Upload Photo from Device'}
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      <Text className="mb-1 mt-3 text-[11px] font-bold uppercase text-slate-500">
+                        Banner Image URL
+                      </Text>
+                      <TextInput
+                        value={bannerImageUrl}
+                        onChangeText={setBannerImageUrl}
+                        placeholder="https://... (auto-filled after upload)"
+                        autoCapitalize="none"
+                        className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-brand-ink"
+                      />
+
+                      {bannerImageUrl ? (
+                        <Image
+                          source={{ uri: bannerImageUrl }}
+                          className="mt-3 h-36 w-full rounded-2xl bg-slate-100"
+                          resizeMode="cover"
+                        />
+                      ) : null}
+
+                      <Text className="mb-1 mt-3 text-[11px] font-bold uppercase text-slate-500">
+                        Banner Title
+                      </Text>
+                      <TextInput
+                        value={bannerTitle}
+                        onChangeText={setBannerTitle}
+                        placeholder="e.g. New Target Batch Admissions Open"
+                        className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-brand-ink"
+                      />
+
+                      <Text className="mb-1 mt-3 text-[11px] font-bold uppercase text-slate-500">
+                        Subtitle & Badge
+                      </Text>
+                      <View className="flex-row gap-2">
+                        <TextInput
+                          value={bannerSubtitle}
+                          onChangeText={setBannerSubtitle}
+                          placeholder="Short highlight"
+                          className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-brand-ink"
+                        />
+                        <TextInput
+                          value={bannerBadge}
+                          onChangeText={setBannerBadge}
+                          placeholder="Featured"
+                          className="w-28 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-brand-ink"
+                        />
+                      </View>
+
+                      <Text className="mb-1 mt-3 text-[11px] font-bold uppercase text-slate-500">
+                        Optional Action URL (or leave empty)
+                      </Text>
+                      <TextInput
+                        value={bannerActionUrl}
+                        onChangeText={setBannerActionUrl}
+                        placeholder="https://... (optional click link)"
+                        autoCapitalize="none"
+                        className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-brand-ink"
+                      />
+
+                      {courses.length > 0 ? (
+                        <>
+                          <Text className="mb-1.5 mt-3 text-[11px] font-bold uppercase text-slate-500">
+                            Link to Batch (Optional)
+                          </Text>
+                          <ScrollView
+                            horizontal
+                            showsHorizontalScrollIndicator={false}
+                            contentContainerStyle={{ gap: 6 }}
+                          >
+                            <Pressable
+                              onPress={() => setBannerCourseId('')}
+                              className={`rounded-lg px-3 py-1.5 ${
+                                !bannerCourseId
+                                  ? 'bg-brand-ink'
+                                  : 'bg-slate-100'
+                              }`}
+                            >
+                              <Text
+                                className={`text-[11px] font-bold ${
+                                  !bannerCourseId
+                                    ? 'text-white'
+                                    : 'text-slate-700'
+                                }`}
+                              >
+                                None
+                              </Text>
+                            </Pressable>
+                            {courses.map((c) => (
+                              <Pressable
+                                key={c.id}
+                                onPress={() => setBannerCourseId(c.id)}
+                                className={`rounded-lg px-3 py-1.5 ${
+                                  bannerCourseId === c.id
+                                    ? 'bg-brand-crimson'
+                                    : 'bg-slate-100'
+                                }`}
+                              >
+                                <Text
+                                  className={`text-[11px] font-bold ${
+                                    bannerCourseId === c.id
+                                      ? 'text-white'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {c.title}
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </ScrollView>
+                        </>
+                      ) : null}
+
+                      <Pressable
+                        onPress={handleSaveBanner}
+                        disabled={savingBanner}
+                        className="mt-4 items-center rounded-2xl bg-brand-crimson py-3.5"
+                      >
+                        {savingBanner ? (
+                          <ActivityIndicator color="#FFFFFF" />
+                        ) : (
+                          <Text className="text-xs font-extrabold uppercase text-white">
+                            Publish Home Banner
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+
+                    {homeBanners.map((b) => (
+                      <View
+                        key={b.id}
+                        className="flex-row items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3"
+                      >
+                        <Image
+                          source={{ uri: b.image_url }}
+                          className="h-16 w-24 rounded-xl bg-slate-100"
+                          resizeMode="cover"
+                        />
+                        <View className="flex-1">
+                          <Text className="text-xs font-extrabold text-brand-ink">
+                            {b.title}
+                          </Text>
+                          {b.subtitle ? (
+                            <Text className="mt-0.5 text-[11px] text-slate-500">
+                              {b.subtitle}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Pressable
+                          onPress={() => handleToggleBanner(b)}
+                          className={`rounded-lg px-2.5 py-1.5 ${
+                            b.is_active ? 'bg-emerald-50' : 'bg-slate-100'
+                          }`}
+                        >
+                          <Text
+                            className={`text-[10px] font-extrabold uppercase ${
+                              b.is_active
+                                ? 'text-emerald-700'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {b.is_active ? 'Active' : 'Hidden'}
+                          </Text>
                         </Pressable>
                         <Pressable
-                          onPress={() => openEditBatchModal(course)}
-                          className="h-8 w-8 items-center justify-center rounded-xl bg-slate-100"
-                        >
-                          <Edit3 color="#0F172A" size={14} />
-                        </Pressable>
-                        <Pressable
-                          onPress={() => handleAdminDeleteCourse(course)}
-                          className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
+                          onPress={() => handleDeleteBanner(b)}
+                          className="h-8 w-8 items-center justify-center rounded-lg bg-red-50"
                         >
                           <Trash2 color="#D9232D" size={14} />
                         </Pressable>
                       </View>
-                    </View>
-
-                    <View className="mt-2.5 flex-row gap-2">
-                      <Pressable
-                        disabled={togglingCourseId === course.id}
-                        onPress={() => handleTogglePublish(course)}
-                        className={`flex-1 items-center rounded-xl py-2 ${
-                          course.is_published ? 'bg-emerald-50' : 'bg-amber-50'
-                        }`}
-                      >
-                        <Text
-                          className={`text-[11px] font-extrabold uppercase ${
-                            course.is_published
-                              ? 'text-brand-success'
-                              : 'text-amber-800'
-                          }`}
-                        >
-                          {course.is_published ? 'Published' : 'Draft (Publish)'}
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => router.push(`/course/${course.id}`)}
-                        className="flex-1 items-center rounded-xl bg-brand-indigo py-2"
-                      >
-                        <Text className="text-[11px] font-extrabold text-white">
-                          Open Batch
-                        </Text>
-                      </Pressable>
-                    </View>
+                    ))}
                   </View>
-                ))
-              )}
+                ) : null}
 
-              {/* Promo Codes & Coupons Section */}
-              <View className="mb-2.5 mt-4 flex-row items-center justify-between">
-                <View className="flex-row items-center gap-1.5">
-                  <Tag color="#D9232D" size={16} />
-                  <Text className="text-base font-extrabold text-brand-ink">
-                    Promo Coupons ({coupons.length})
-                  </Text>
-                </View>
-                <Pressable onPress={() => setCouponModalOpen(true)}>
-                  <Text className="text-xs font-extrabold text-brand-crimson">
-                    + Create Coupon
-                  </Text>
-                </Pressable>
-              </View>
-
-              {coupons.length === 0 ? (
-                <View className="mb-4 rounded-2xl border border-brand-border bg-white p-4">
-                  <Text className="text-xs text-brand-muted">
-                    No promo coupons yet. Tap "+ Create Coupon" to add batch
-                    discounts.
-                  </Text>
-                </View>
-              ) : (
-                coupons.map((cp) => (
-                  <View
-                    key={cp.id}
-                    className="mb-2 flex-row items-center justify-between rounded-2xl border border-brand-border bg-white p-3.5"
-                  >
-                    <View className="flex-1 pr-2">
-                      <Text className="text-xs font-extrabold text-brand-ink">
-                        {cp.code} • {cp.discount_percent}% OFF
-                      </Text>
-                      <Text className="mt-0.5 text-[10px] text-brand-muted">
-                        Used: {cp.used_count}/{cp.max_uses} • Max Cap: ₹
-                        {cp.max_discount_amount}
-                      </Text>
-                    </View>
-                    <View className="flex-row items-center gap-1.5">
-                      <Pressable
-                        onPress={() => handleToggleCoupon(cp)}
-                        className={`rounded-xl px-2.5 py-1.5 ${
-                          cp.is_active ? 'bg-emerald-50' : 'bg-slate-100'
-                        }`}
-                      >
-                        <Text
-                          className={`text-[10px] font-extrabold uppercase ${
-                            cp.is_active
-                              ? 'text-brand-success'
-                              : 'text-brand-muted'
-                          }`}
-                        >
-                          {cp.is_active ? 'Active' : 'Paused'}
+                {adminTab === 'coupons' ? (
+                  <View>
+                    <View className="mb-3 flex-row items-center justify-between">
+                      <View className="flex-row items-center gap-1.5">
+                        <Tag color="#D9232D" size={16} />
+                        <Text className="text-base font-extrabold text-brand-ink">
+                          Promo Coupons ({coupons.length})
                         </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => handleDeleteCoupon(cp)}
-                        className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
-                      >
-                        <Trash2 color="#D9232D" size={14} />
-                      </Pressable>
-                    </View>
-                  </View>
-                ))
-              )}
-
-              {/* Scalable Paginated User Directory */}
-              <View className="mb-2.5 mt-4 flex-row items-center gap-1.5">
-                <Users color="#D9232D" size={16} />
-                <Text className="text-base font-extrabold text-brand-ink">
-                  User Directory
-                </Text>
-              </View>
-
-              <View className="mb-2.5 flex-row items-center rounded-2xl border border-brand-border bg-white px-3.5">
-                <Search color="#64748B" size={15} />
-                <TextInput
-                  className="ml-2 flex-1 py-2.5 text-xs font-medium text-brand-ink"
-                  placeholder="Search name or email..."
-                  placeholderTextColor="#94A3B8"
-                  value={userSearch}
-                  onChangeText={(val) => {
-                    setUserSearch(val);
-                    setUserPage(1);
-                    loadAdminUsersPage(1, userFilter, val);
-                  }}
-                />
-              </View>
-
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                className="mb-3"
-                contentContainerStyle={{ gap: 8 }}
-              >
-                {(
-                  [
-                    { id: 'all', label: 'All Users' },
-                    { id: 'student', label: 'Students' },
-                    { id: 'teacher', label: 'Teachers' },
-                    { id: 'admin', label: 'Admins' },
-                  ] as const
-                ).map((chip) => (
-                  <Pressable
-                    key={chip.id}
-                    onPress={() => {
-                      setUserFilter(chip.id);
-                      setUserPage(1);
-                      loadAdminUsersPage(1, chip.id, userSearch);
-                    }}
-                    className={`rounded-full px-3.5 py-1.5 ${
-                      userFilter === chip.id
-                        ? 'bg-brand-crimson'
-                        : 'border border-brand-border bg-white'
-                    }`}
-                  >
-                    <Text
-                      className={`text-xs font-bold ${
-                        userFilter === chip.id ? 'text-white' : 'text-brand-ink'
-                      }`}
-                    >
-                      {chip.label}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
-
-              {adminUsers.length === 0 ? (
-                <View className="rounded-2xl border border-brand-border bg-white p-4">
-                  <Text className="text-xs text-brand-muted">
-                    No users matched this filter.
-                  </Text>
-                </View>
-              ) : (
-                <>
-                  {adminUsers.map((u) => (
-                    <View
-                      key={u.id}
-                      className="mb-2.5 rounded-2xl border border-brand-border bg-white p-3.5"
-                    >
-                      <View className="flex-row items-center justify-between">
-                        <View className="flex-1 pr-2">
-                          <Text className="text-sm font-extrabold text-brand-ink">
-                            {u.full_name || 'Registered User'}
-                          </Text>
-                          <Text className="text-xs text-brand-muted">
-                            {u.email}
-                          </Text>
-                        </View>
-                        {updatingUserId === u.id ? (
-                          <ActivityIndicator size="small" color="#D9232D" />
-                        ) : null}
                       </View>
-                      <View className="mt-2.5 flex-row gap-1.5">
-                        {(['student', 'teacher', 'admin'] as const).map((r) => {
-                          const active = u.role === r;
-                          return (
+                      <Pressable onPress={() => setCouponModalOpen(true)}>
+                        <Text className="text-xs font-extrabold text-brand-crimson">
+                          + Create Coupon
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {coupons.length === 0 ? (
+                      <View className="rounded-2xl border border-brand-border bg-white p-4">
+                        <Text className="text-xs text-brand-muted">
+                          No promo coupons yet. Tap &quot;+ Create Coupon&quot;
+                          to add batch discounts.
+                        </Text>
+                      </View>
+                    ) : (
+                      coupons.map((cp) => (
+                        <View
+                          key={cp.id}
+                          className="mb-2 flex-row items-center justify-between rounded-2xl border border-brand-border bg-white p-3.5"
+                        >
+                          <View className="flex-1 pr-2">
+                            <Text className="text-xs font-extrabold text-brand-ink">
+                              {cp.code} • {cp.discount_percent}% OFF
+                            </Text>
+                            <Text className="mt-0.5 text-[10px] text-brand-muted">
+                              Used: {cp.used_count}/{cp.max_uses} • Max Cap: ₹
+                              {cp.max_discount_amount}
+                            </Text>
+                          </View>
+                          <View className="flex-row items-center gap-1.5">
                             <Pressable
-                              key={r}
-                              disabled={updatingUserId === u.id}
-                              onPress={() => handleAdminChangeUserRole(u, r)}
-                              className={`flex-1 items-center rounded-xl py-1.5 ${
-                                active ? 'bg-brand-crimson' : 'bg-slate-100'
+                              onPress={() => handleToggleCoupon(cp)}
+                              className={`rounded-xl px-2.5 py-1.5 ${
+                                cp.is_active ? 'bg-emerald-50' : 'bg-slate-100'
                               }`}
                             >
                               <Text
                                 className={`text-[10px] font-extrabold uppercase ${
-                                  active ? 'text-white' : 'text-brand-ink'
+                                  cp.is_active
+                                    ? 'text-brand-success'
+                                    : 'text-brand-muted'
                                 }`}
                               >
-                                {r}
+                                {cp.is_active ? 'Active' : 'Paused'}
                               </Text>
                             </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  ))}
+                            <Pressable
+                              onPress={() => handleDeleteCoupon(cp)}
+                              className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
+                            >
+                              <Trash2 color="#D9232D" size={14} />
+                            </Pressable>
+                          </View>
+                        </View>
+                      ))
+                    )}
+                  </View>
+                ) : null}
 
-                  {hasMoreUsers ? (
-                    <Pressable
-                      onPress={() => {
-                        const nextPage = userPage + 1;
-                        setUserPage(nextPage);
-                        loadAdminUsersPage(nextPage, userFilter, userSearch);
-                      }}
-                      className="mt-1 items-center rounded-2xl border border-brand-border bg-white py-3"
-                    >
-                      <Text className="text-xs font-extrabold text-brand-crimson">
-                        Load More Users
+                {adminTab === 'users' ? (
+                  <View>
+                    <View className="mb-2.5 flex-row items-center gap-1.5">
+                      <Users color="#D9232D" size={16} />
+                      <Text className="text-base font-extrabold text-brand-ink">
+                        User Directory & Role Management
                       </Text>
+                    </View>
+
+                    <View className="mb-2.5 flex-row items-center rounded-2xl border border-brand-border bg-white px-3.5">
+                      <Search color="#64748B" size={15} />
+                      <TextInput
+                        className="ml-2 flex-1 py-2.5 text-xs font-medium text-brand-ink"
+                        placeholder="Search name or email..."
+                        placeholderTextColor="#94A3B8"
+                        value={userSearch}
+                        onChangeText={(val) => {
+                          setUserSearch(val);
+                          setUserPage(1);
+                          loadAdminUsersPage(1, userFilter, val);
+                        }}
+                      />
+                    </View>
+
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      className="mb-3"
+                      contentContainerStyle={{ gap: 8 }}
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'All Users' },
+                          { id: 'student', label: 'Students' },
+                          { id: 'teacher', label: 'Teachers' },
+                          { id: 'admin', label: 'Admins' },
+                        ] as const
+                      ).map((chip) => (
+                        <Pressable
+                          key={chip.id}
+                          onPress={() => {
+                            setUserFilter(chip.id);
+                            setUserPage(1);
+                            loadAdminUsersPage(1, chip.id, userSearch);
+                          }}
+                          className={`rounded-full px-3.5 py-1.5 ${
+                            userFilter === chip.id
+                              ? 'bg-brand-crimson'
+                              : 'border border-brand-border bg-white'
+                          }`}
+                        >
+                          <Text
+                            className={`text-xs font-bold ${
+                              userFilter === chip.id
+                                ? 'text-white'
+                                : 'text-brand-ink'
+                            }`}
+                          >
+                            {chip.label}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </ScrollView>
+
+                    {adminUsers.length === 0 ? (
+                      <View className="rounded-2xl border border-brand-border bg-white p-4">
+                        <Text className="text-xs text-brand-muted">
+                          No users matched this filter.
+                        </Text>
+                      </View>
+                    ) : (
+                      <>
+                        {adminUsers.map((u) => (
+                          <View
+                            key={u.id}
+                            className="mb-2.5 rounded-2xl border border-brand-border bg-white p-3.5"
+                          >
+                            <View className="flex-row items-center justify-between">
+                              <View className="flex-1 pr-2">
+                                <Text className="text-sm font-extrabold text-brand-ink">
+                                  {u.full_name || 'Registered User'}
+                                </Text>
+                                <Text className="text-xs text-brand-muted">
+                                  {u.email}
+                                </Text>
+                              </View>
+                              {updatingUserId === u.id ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color="#D9232D"
+                                />
+                              ) : null}
+                            </View>
+                            <View className="mt-2.5 flex-row gap-1.5">
+                              {(['student', 'teacher', 'admin'] as const).map(
+                                (r) => {
+                                  const active = u.role === r;
+                                  return (
+                                    <Pressable
+                                      key={r}
+                                      disabled={updatingUserId === u.id}
+                                      onPress={() =>
+                                        handleAdminChangeUserRole(u, r)
+                                      }
+                                      className={`flex-1 items-center rounded-xl py-1.5 ${
+                                        active
+                                          ? 'bg-brand-crimson'
+                                          : 'bg-slate-100'
+                                      }`}
+                                    >
+                                      <Text
+                                        className={`text-[10px] font-extrabold uppercase ${
+                                          active
+                                            ? 'text-white'
+                                            : 'text-brand-ink'
+                                        }`}
+                                      >
+                                        {r}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                },
+                              )}
+                            </View>
+                          </View>
+                        ))}
+
+                        {hasMoreUsers ? (
+                          <Pressable
+                            onPress={() => {
+                              const nextPage = userPage + 1;
+                              setUserPage(nextPage);
+                              loadAdminUsersPage(
+                                nextPage,
+                                userFilter,
+                                userSearch,
+                              );
+                            }}
+                            className="mt-1 items-center rounded-2xl border border-brand-border bg-white py-3"
+                          >
+                            <Text className="text-xs font-extrabold text-brand-crimson">
+                              Load More Users
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </>
+                    )}
+                  </View>
+                ) : null}
+
+                {adminTab === 'site' ? (
+                  <View className="rounded-3xl border border-slate-200 bg-white p-5">
+                    <View className="flex-row items-center gap-2">
+                      <Globe color="#D9232D" size={18} />
+                      <Text className="text-base font-extrabold text-brand-ink">
+                        Site Branding, Connect With Us & Legal Policies
+                      </Text>
+                    </View>
+                    <Text className="mt-1 text-xs text-slate-500">
+                      Configure social URLs, support email, desktop/Android
+                      links, Privacy Policy, and Terms visible to all users.
+                    </Text>
+
+                    {[
+                      ['Platform Name', sitePlatformName, setSitePlatformName],
+                      ['Tagline', siteTagline, setSiteTagline],
+                      ['Support Email', siteEmail, setSiteEmail],
+                      ['WhatsApp Link', siteWhatsapp, setSiteWhatsapp],
+                      ['Telegram Channel URL', siteTelegram, setSiteTelegram],
+                      ['YouTube Channel URL', siteYoutube, setSiteYoutube],
+                      ['Instagram URL', siteInstagram, setSiteInstagram],
+                      ['Official Website URL', siteWebsite, setSiteWebsite],
+                      ['Android APK Download URL', siteApkUrl, setSiteApkUrl],
+                    ].map(([label, val, setter]) => (
+                      <View key={label as string} className="mt-3">
+                        <Text className="mb-1 text-[11px] font-bold uppercase text-slate-500">
+                          {label as string}
+                        </Text>
+                        <TextInput
+                          value={val as string}
+                          onChangeText={setter as (v: string) => void}
+                          autoCapitalize="none"
+                          className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-brand-ink"
+                        />
+                      </View>
+                    ))}
+
+                    <Text className="mb-1 mt-3 text-[11px] font-bold uppercase text-slate-500">
+                      Privacy Policy
+                    </Text>
+                    <TextInput
+                      value={sitePrivacy}
+                      onChangeText={setSitePrivacy}
+                      multiline
+                      className="h-24 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-brand-ink"
+                    />
+
+                    <Text className="mb-1 mt-3 text-[11px] font-bold uppercase text-slate-500">
+                      Terms of Service
+                    </Text>
+                    <TextInput
+                      value={siteTerms}
+                      onChangeText={setSiteTerms}
+                      multiline
+                      className="h-24 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-brand-ink"
+                    />
+
+                    <Pressable
+                      onPress={handleSaveSiteSettings}
+                      disabled={savingSiteSettings}
+                      className="mt-4 flex-row items-center justify-center gap-2 rounded-2xl bg-brand-crimson py-3.5"
+                    >
+                      {savingSiteSettings ? (
+                        <ActivityIndicator color="#FFFFFF" />
+                      ) : (
+                        <>
+                          <Save color="#FFFFFF" size={16} />
+                          <Text className="text-xs font-extrabold uppercase text-white">
+                            Save Site Settings
+                          </Text>
+                        </>
+                      )}
                     </Pressable>
-                  ) : null}
-                </>
-              )}
-            </>
-          )}
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
         </ScrollView>
 
         {/* Admin Create / Edit Batch Modal */}
@@ -1481,7 +2065,7 @@ export default function HomeScreen() {
             </View>
           </View>
         </Modal>
-      </SafeAreaView>
+      </ResponsiveShell>
     );
   }
 
@@ -1490,34 +2074,22 @@ export default function HomeScreen() {
   // ============================================================================
   if (role === 'teacher') {
     return (
-      <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
-        <View className="flex-row items-center justify-between border-b border-brand-border bg-white px-4 py-3.5">
-          <View className="flex-row items-center gap-2.5">
-            <View className="h-9 w-9 items-center justify-center rounded-xl bg-brand-crimson">
-              <UserCheck color="#FFFFFF" size={20} />
-            </View>
-            <View>
-              <Text className="text-lg font-extrabold text-brand-ink">
-                Faculty Studio
-              </Text>
-              <Text className="text-[11px] font-semibold text-brand-muted">
-                {profile?.full_name
-                  ? `Welcome, ${profile.full_name}`
-                  : 'Assigned Batches & Live Classes'}
-              </Text>
-            </View>
-          </View>
-          <View className="flex-row items-center gap-2">
-            <BellButton />
-            <Pressable
-              onPress={() => router.push('/studio')}
-              className="rounded-xl bg-brand-indigo px-3 py-2"
-            >
-              <Text className="text-xs font-extrabold text-white">Studio</Text>
-            </Pressable>
-          </View>
-        </View>
-
+      <ResponsiveShell
+        title="Faculty Studio"
+        subtitle={
+          profile?.full_name
+            ? `Welcome, ${profile.full_name}`
+            : 'Assigned Batches & Live Classes'
+        }
+        rightSlot={
+          <Pressable
+            onPress={() => router.push('/studio')}
+            className="rounded-xl bg-brand-indigo px-3 py-2"
+          >
+            <Text className="text-xs font-extrabold text-white">Studio</Text>
+          </Pressable>
+        }
+      >
         <ScrollView
           className="flex-1"
           contentContainerStyle={{ padding: 16, paddingBottom: 36 }}
@@ -1840,98 +2412,87 @@ export default function HomeScreen() {
             </View>
           </View>
         </Modal>
-      </SafeAreaView>
+      </ResponsiveShell>
     );
   }
 
   // ============================================================================
-  // 3. STUDENT MARKETPLACE (Clean Distraction-Free Interface)
+  // 3. STUDENT MARKETPLACE (Scrollable Photo Banners, Study Hub, Courses, Footer)
   // ============================================================================
+  const bannerWidth = isDesktop ? Math.min(820, width - 340) : width - 32;
+
   return (
-    <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
+    <ResponsiveShell
+      title={appSettings?.platform_name || 'TechStood'}
+      subtitle={
+        profile?.full_name
+          ? `Welcome, ${profile.full_name.split(' ')[0]}`
+          : 'Live Batches & Daily Study'
+      }
+      rightSlot={
+        <View className="flex-row items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-1.5">
+          <Radio color="#D9232D" size={13} />
+          <Text className="text-[11px] font-extrabold text-brand-crimson">
+            {liveNowSessions.length} LIVE
+          </Text>
+        </View>
+      }
+    >
       <View className="border-b border-brand-border bg-white px-4 py-3">
-        <View className="flex-row items-center justify-between">
-          <View className="flex-row items-center gap-2.5">
-            <Image
-              source={require('@/assets/icon.png')}
-              className="h-9 w-9 rounded-xl"
-              resizeMode="cover"
+        <View className="mx-auto w-full max-w-6xl">
+          <View className="flex-row items-center rounded-2xl border border-brand-border bg-slate-50 px-3.5">
+            <Search color="#64748B" size={16} />
+            <TextInput
+              className="ml-2 flex-1 py-2.5 text-sm font-medium text-brand-ink"
+              placeholder="Search batches, exams, teachers..."
+              placeholderTextColor="#94A3B8"
+              value={searchQuery}
+              onChangeText={setSearchQuery}
             />
-            <View>
-              <Text className="text-lg font-extrabold tracking-tight text-brand-ink">
-                TechStood
-              </Text>
-              <Text className="text-[10px] font-bold uppercase tracking-wider text-brand-muted">
-                {profile?.full_name
-                  ? `Namaste, ${profile.full_name.split(' ')[0]}`
-                  : 'LIVE BATCHES • DAILY STUDY'}
-              </Text>
-            </View>
           </View>
 
-          <View className="flex-row items-center gap-2">
-            <View className="flex-row items-center gap-1 rounded-full bg-red-50 px-2.5 py-1.5">
-              <Radio color="#D9232D" size={13} />
-              <Text className="text-[11px] font-extrabold text-brand-crimson">
-                {liveNowSessions.length} LIVE
-              </Text>
-            </View>
-            <BellButton />
-          </View>
-        </View>
-
-        <View className="mt-3 flex-row items-center rounded-2xl border border-brand-border bg-slate-50 px-3.5">
-          <Search color="#64748B" size={16} />
-          <TextInput
-            className="ml-2 flex-1 py-2.5 text-sm font-medium text-brand-ink"
-            placeholder="Search batches, exams, teachers..."
-            placeholderTextColor="#94A3B8"
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
-        </View>
-
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          className="mt-3"
-          contentContainerStyle={{ gap: 8 }}
-        >
-          {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'free', label: 'Free' },
-              { id: 'paid', label: 'Paid' },
-              { id: 'enrolled', label: 'Enrolled' },
-            ] as const
-          ).map((chip) => {
-            const active = activeFilter === chip.id;
-            return (
-              <Pressable
-                key={chip.id}
-                onPress={() => setActiveFilter(chip.id)}
-                className={`rounded-full px-3.5 py-1.5 ${
-                  active
-                    ? 'bg-brand-crimson'
-                    : 'border border-brand-border bg-white'
-                }`}
-              >
-                <Text
-                  className={`text-xs font-bold ${
-                    active ? 'text-white' : 'text-brand-ink'
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            className="mt-3"
+            contentContainerStyle={{ gap: 8 }}
+          >
+            {(
+              [
+                { id: 'all', label: 'All Batches' },
+                { id: 'free', label: 'Free' },
+                { id: 'paid', label: 'Paid' },
+                { id: 'enrolled', label: 'Enrolled' },
+              ] as const
+            ).map((chip) => {
+              const active = activeFilter === chip.id;
+              return (
+                <Pressable
+                  key={chip.id}
+                  onPress={() => setActiveFilter(chip.id)}
+                  className={`rounded-full px-3.5 py-1.5 ${
+                    active
+                      ? 'bg-brand-crimson'
+                      : 'border border-brand-border bg-white'
                   }`}
                 >
-                  {chip.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+                  <Text
+                    className={`text-xs font-bold ${
+                      active ? 'text-white' : 'text-brand-ink'
+                    }`}
+                  >
+                    {chip.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
       </View>
 
       <ScrollView
         className="flex-1"
-        contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
+        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -1944,214 +2505,447 @@ export default function HomeScreen() {
         }
         showsVerticalScrollIndicator={false}
       >
-        {liveSessions.length > 0 ? (
-          <View className="mb-5">
-            <View className="mb-2.5 flex-row items-center justify-between">
-              <View className="flex-row items-center gap-1.5">
-                <Radio color="#D9232D" size={16} />
-                <Text className="text-base font-extrabold text-brand-ink">
-                  Live & Upcoming Classes
-                </Text>
-              </View>
-              <Text className="text-xs font-bold text-brand-crimson">
-                {liveNowSessions.length > 0 ? 'Streaming Now' : 'Scheduled'}
-              </Text>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 12 }}
-            >
-              {liveSessions.map((session) => {
-                const isLive = session.status === 'live';
-                const canEnter = enrolledIds.has(session.course_id);
-                return (
+        <View className="mx-auto w-full max-w-6xl">
+          {/* Dynamic Scrollable Promotional Photo Carousel */}
+          {homeBanners.length > 0 ? (
+            <View className="mb-5">
+              <ScrollView
+                horizontal
+                pagingEnabled={!isDesktop}
+                showsHorizontalScrollIndicator={false}
+                decelerationRate="fast"
+                onMomentumScrollEnd={(e) => {
+                  const x = e.nativeEvent.contentOffset.x;
+                  if (bannerWidth > 0) {
+                    setActiveBannerIdx(Math.round(x / bannerWidth));
+                  }
+                }}
+                contentContainerStyle={{ gap: 12 }}
+              >
+                {homeBanners.map((banner) => (
                   <Pressable
-                    key={session.id}
+                    key={banner.id}
+                    style={{ width: bannerWidth }}
                     onPress={() => {
-                      if (canEnter) {
-                        router.push(`/classroom/${session.id}`);
-                      } else {
-                        router.push(`/course/${session.course_id}`);
+                      if (banner.course_id) {
+                        router.push(`/course/${banner.course_id}`);
+                      } else if (banner.action_url) {
+                        void Linking.openURL(banner.action_url);
                       }
                     }}
-                    className="w-72 rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm"
+                    className="h-48 overflow-hidden rounded-3xl border border-slate-200 bg-brand-ink shadow-sm"
                   >
-                    <View className="flex-row items-center justify-between">
-                      <View
-                        className={`rounded-full px-2.5 py-0.5 ${
-                          isLive ? 'bg-brand-crimson' : 'bg-amber-100'
-                        }`}
+                    <Image
+                      source={{ uri: banner.image_url }}
+                      className="h-full w-full"
+                      resizeMode="cover"
+                    />
+                    <View className="absolute inset-0 justify-end bg-black/45 p-4">
+                      {banner.badge_text ? (
+                        <View className="mb-1.5 self-start rounded-full bg-brand-saffron px-2.5 py-0.5">
+                          <Text className="text-[10px] font-extrabold uppercase text-brand-ink">
+                            {banner.badge_text}
+                          </Text>
+                        </View>
+                      ) : null}
+                      <Text
+                        numberOfLines={2}
+                        className="text-lg font-extrabold text-white"
                       >
+                        {banner.title}
+                      </Text>
+                      {banner.subtitle ? (
                         <Text
-                          className={`text-[10px] font-extrabold uppercase ${
-                            isLive ? 'text-white' : 'text-amber-800'
+                          numberOfLines={1}
+                          className="mt-0.5 text-xs font-medium text-slate-200"
+                        >
+                          {banner.subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                ))}
+              </ScrollView>
+              {homeBanners.length > 1 ? (
+                <View className="mt-2.5 flex-row justify-center gap-1.5">
+                  {homeBanners.map((b, idx) => (
+                    <View
+                      key={b.id}
+                      className={`h-1.5 rounded-full ${
+                        idx === activeBannerIdx
+                          ? 'w-5 bg-brand-crimson'
+                          : 'w-1.5 bg-slate-300'
+                      }`}
+                    />
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <View className="mb-5 rounded-3xl bg-brand-ink p-5">
+              <Text className="text-[10px] font-extrabold uppercase tracking-widest text-brand-saffron">
+                {appSettings?.platform_name || 'TechStood Learning'}
+              </Text>
+              <Text className="mt-1.5 text-xl font-extrabold text-white">
+                {appSettings?.tagline ||
+                  'Live Classes, Recorded Lectures, Mock Tests & PDF Notes'}
+              </Text>
+              <Pressable
+                onPress={() => router.push('/free-material' as Href)}
+                className="mt-3 self-start rounded-xl bg-brand-crimson px-4 py-2"
+              >
+                <Text className="text-xs font-extrabold text-white">
+                  Explore Free Demo Material
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          {/* Quick Study Hub Tiles */}
+          <View className="mb-5 flex-row flex-wrap gap-2.5">
+            {[
+              {
+                label: 'Free Material',
+                sub: 'Demo videos & PDFs',
+                href: '/free-material',
+                icon: Gift,
+                bg: 'bg-amber-50',
+                color: '#D97706',
+              },
+              {
+                label: 'My Batches',
+                sub: 'Enrolled courses',
+                href: '/(tabs)/batches',
+                icon: BookOpen,
+                bg: 'bg-indigo-50',
+                color: '#4F46E5',
+              },
+              {
+                label: 'Offline PDFs',
+                sub: 'Saved notes',
+                href: '/(tabs)/notes',
+                icon: Download,
+                bg: 'bg-emerald-50',
+                color: '#059669',
+              },
+              {
+                label: 'Connect With Us',
+                sub: 'Support & channels',
+                href: '/legal?tab=connect',
+                icon: Globe,
+                bg: 'bg-red-50',
+                color: '#D9232D',
+              },
+            ].map((tile) => {
+              const IconComp = tile.icon;
+              return (
+                <Pressable
+                  key={tile.label}
+                  onPress={() => router.push(tile.href as never)}
+                  className="min-w-[155px] flex-1 flex-row items-center gap-2.5 rounded-2xl border border-slate-200 bg-white p-3"
+                >
+                  <View
+                    className={`h-9 w-9 items-center justify-center rounded-xl ${tile.bg}`}
+                  >
+                    <IconComp color={tile.color} size={17} />
+                  </View>
+                  <View className="flex-1">
+                    <Text className="text-xs font-extrabold text-brand-ink">
+                      {tile.label}
+                    </Text>
+                    <Text numberOfLines={1} className="text-[10px] text-slate-500">
+                      {tile.sub}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          {liveSessions.length > 0 ? (
+            <View className="mb-5">
+              <View className="mb-2.5 flex-row items-center justify-between">
+                <View className="flex-row items-center gap-1.5">
+                  <Radio color="#D9232D" size={16} />
+                  <Text className="text-base font-extrabold text-brand-ink">
+                    Live & Upcoming Classes
+                  </Text>
+                </View>
+                <Text className="text-xs font-bold text-brand-crimson">
+                  {liveNowSessions.length > 0 ? 'Streaming Now' : 'Scheduled'}
+                </Text>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 12 }}
+              >
+                {liveSessions.map((session) => {
+                  const isLive = session.status === 'live';
+                  const canEnter = enrolledIds.has(session.course_id);
+                  return (
+                    <Pressable
+                      key={session.id}
+                      onPress={() => {
+                        if (canEnter) {
+                          router.push(`/classroom/${session.id}`);
+                        } else {
+                          router.push(`/course/${session.course_id}`);
+                        }
+                      }}
+                      className="w-72 rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm"
+                    >
+                      <View className="flex-row items-center justify-between">
+                        <View
+                          className={`rounded-full px-2.5 py-0.5 ${
+                            isLive ? 'bg-brand-crimson' : 'bg-amber-100'
                           }`}
                         >
-                          {isLive ? '● LIVE NOW' : 'UPCOMING'}
+                          <Text
+                            className={`text-[10px] font-extrabold uppercase ${
+                              isLive ? 'text-white' : 'text-amber-800'
+                            }`}
+                          >
+                            {isLive ? '● LIVE NOW' : 'UPCOMING'}
+                          </Text>
+                        </View>
+                        <Text className="text-[11px] font-semibold text-brand-muted">
+                          {new Date(session.scheduled_at).toLocaleTimeString(
+                            [],
+                            {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            },
+                          )}
                         </Text>
                       </View>
-                      <Text className="text-[11px] font-semibold text-brand-muted">
-                        {new Date(session.scheduled_at).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+
+                      <Text
+                        numberOfLines={2}
+                        className="mt-2 text-sm font-extrabold text-brand-ink"
+                      >
+                        {session.title}
                       </Text>
+                      <Text
+                        numberOfLines={1}
+                        className="mt-1 text-xs font-medium text-brand-muted"
+                      >
+                        {session.course?.title ?? 'Batch Class'}
+                      </Text>
+
+                      <View className="mt-3 flex-row items-center justify-between border-t border-slate-100 pt-2.5">
+                        <Text className="text-xs font-extrabold text-brand-crimson">
+                          {canEnter ? 'Join Live →' : 'Enroll to Join →'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+
+          <View className="mb-3 flex-row items-center justify-between">
+            <View className="flex-row items-center gap-1.5">
+              <Sparkles color="#D9232D" size={16} />
+              <Text className="text-base font-extrabold text-brand-ink">
+                Featured Batches
+              </Text>
+            </View>
+            <Text className="text-xs font-bold text-brand-muted">
+              {filteredStudentCourses.length} batches
+            </Text>
+          </View>
+
+          {loading ? (
+            <View className="items-center py-12">
+              <ActivityIndicator size="large" color="#D9232D" />
+            </View>
+          ) : filteredStudentCourses.length === 0 ? (
+            <View className="items-center rounded-2xl border border-brand-border bg-white p-6">
+              <BookOpen color="#94A3B8" size={32} />
+              <Text className="mt-3 text-base font-extrabold text-brand-ink">
+                No Batches Found
+              </Text>
+              <Text className="mt-1 text-center text-xs text-brand-muted">
+                New live and recorded batches will appear here as soon as they
+                are published.
+              </Text>
+            </View>
+          ) : (
+            <View className="gap-4 md:flex-row md:flex-wrap">
+              {filteredStudentCourses.map((course) => {
+                const isEnrolled = enrolledIds.has(course.id);
+                const isFree = Number(course.price) === 0;
+                const totalLessons = lessonCounts[course.id] ?? 0;
+                return (
+                  <Pressable
+                    key={course.id}
+                    onPress={() => router.push(`/course/${course.id}`)}
+                    className="overflow-hidden rounded-3xl border border-brand-border bg-white shadow-sm md:w-[48%] lg:w-[32%]"
+                  >
+                    <View className="h-40 w-full bg-brand-indigo">
+                      {course.thumbnail_url ? (
+                        <Image
+                          source={{ uri: course.thumbnail_url }}
+                          className="h-full w-full"
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <View className="flex-1 justify-between bg-brand-indigo p-4">
+                          <View className="self-start rounded-full bg-brand-saffron px-2.5 py-1">
+                            <Text className="text-[10px] font-extrabold uppercase text-brand-ink">
+                              {isFree ? 'FREE BATCH' : 'LIVE + VOD'}
+                            </Text>
+                          </View>
+                          <Text
+                            numberOfLines={2}
+                            className="text-xl font-extrabold text-white"
+                          >
+                            {course.title}
+                          </Text>
+                        </View>
+                      )}
+
+                      {isEnrolled ? (
+                        <View className="absolute right-3 top-3 flex-row items-center gap-1 rounded-full bg-brand-success px-2.5 py-1">
+                          <CheckCircle2 color="#FFFFFF" size={12} />
+                          <Text className="text-[10px] font-extrabold uppercase text-white">
+                            ENROLLED
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
 
-                    <Text
-                      numberOfLines={2}
-                      className="mt-2 text-sm font-extrabold text-brand-ink"
-                    >
-                      {session.title}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      className="mt-1 text-xs font-medium text-brand-muted"
-                    >
-                      {session.course?.title ?? 'Batch Class'}
-                    </Text>
-
-                    <View className="mt-3 flex-row items-center justify-between border-t border-slate-100 pt-2.5">
-                      <Text className="text-xs font-extrabold text-brand-crimson">
-                        {canEnter ? 'Join Live →' : 'Enroll to Join →'}
+                    <View className="p-4">
+                      <Text
+                        numberOfLines={2}
+                        className="text-lg font-extrabold text-brand-ink"
+                      >
+                        {course.title}
                       </Text>
+                      {course.description ? (
+                        <Text
+                          numberOfLines={2}
+                          className="mt-1 text-xs leading-5 text-brand-muted"
+                        >
+                          {course.description}
+                        </Text>
+                      ) : null}
+
+                      <View className="mt-3 flex-row items-center justify-between">
+                        <View className="flex-row items-center gap-1.5">
+                          <UserCheck color="#64748B" size={14} />
+                          <Text className="text-xs font-semibold text-slate-700">
+                            {course.teacher?.full_name || 'Educator'}
+                          </Text>
+                        </View>
+                        <Text className="text-xs font-bold text-brand-muted">
+                          {totalLessons}{' '}
+                          {totalLessons === 1 ? 'Lesson' : 'Lessons'}
+                        </Text>
+                      </View>
+
+                      <View className="mt-4 flex-row items-center justify-between border-t border-slate-100 pt-3">
+                        <View>
+                          <Text className="text-[10px] font-bold uppercase text-brand-muted">
+                            Batch Fee
+                          </Text>
+                          <Text className="text-xl font-extrabold text-brand-ink">
+                            {isFree
+                              ? 'FREE'
+                              : `₹${Number(course.price).toLocaleString('en-IN')}`}
+                          </Text>
+                        </View>
+
+                        <View
+                          className={`rounded-xl px-4 py-2.5 ${
+                            isEnrolled ? 'bg-brand-indigo' : 'bg-brand-crimson'
+                          }`}
+                        >
+                          <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
+                            {isEnrolled ? 'Start Learning' : 'View & Enroll'}
+                          </Text>
+                        </View>
+                      </View>
                     </View>
                   </Pressable>
                 );
               })}
-            </ScrollView>
-          </View>
-        ) : null}
+            </View>
+          )}
 
-        <View className="mb-3 flex-row items-center justify-between">
-          <View className="flex-row items-center gap-1.5">
-            <Sparkles color="#D9232D" size={16} />
-            <Text className="text-base font-extrabold text-brand-ink">
-              Featured Batches
+          {/* Dynamic Connect With Us & Professional Footer */}
+          <View className="mt-6 rounded-3xl border border-slate-200 bg-white p-5">
+            <Text className="text-sm font-extrabold text-brand-ink">
+              Connect With {appSettings?.platform_name || 'TechStood'}
             </Text>
-          </View>
-          <Text className="text-xs font-bold text-brand-muted">
-            {filteredStudentCourses.length} batches
-          </Text>
-        </View>
-
-        {loading ? (
-          <View className="items-center py-12">
-            <ActivityIndicator size="large" color="#D9232D" />
-          </View>
-        ) : filteredStudentCourses.length === 0 ? (
-          <View className="items-center rounded-2xl border border-brand-border bg-white p-6">
-            <BookOpen color="#94A3B8" size={32} />
-            <Text className="mt-3 text-base font-extrabold text-brand-ink">
-              No Batches Found
+            <Text className="mt-1 text-xs text-slate-500">
+              {appSettings?.tagline ||
+                'Join our official student channels for exam updates, free notes, and support.'}
             </Text>
-            <Text className="mt-1 text-center text-xs text-brand-muted">
-              New live and recorded batches will appear here as soon as they are
-              published.
-            </Text>
-          </View>
-        ) : (
-          filteredStudentCourses.map((course) => {
-            const isEnrolled = enrolledIds.has(course.id);
-            const isFree = Number(course.price) === 0;
-            const totalLessons = lessonCounts[course.id] ?? 0;
-            return (
-              <Pressable
-                key={course.id}
-                onPress={() => router.push(`/course/${course.id}`)}
-                className="mb-4 overflow-hidden rounded-3xl border border-brand-border bg-white shadow-sm"
-              >
-                <View className="h-40 w-full bg-brand-indigo">
-                  {course.thumbnail_url ? (
-                    <Image
-                      source={{ uri: course.thumbnail_url }}
-                      className="h-full w-full"
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <View className="flex-1 justify-between bg-brand-indigo p-4">
-                      <View className="self-start rounded-full bg-brand-saffron px-2.5 py-1">
-                        <Text className="text-[10px] font-extrabold uppercase text-brand-ink">
-                          {isFree ? 'FREE BATCH' : 'LIVE + VOD'}
-                        </Text>
-                      </View>
-                      <Text
-                        numberOfLines={2}
-                        className="text-xl font-extrabold text-white"
-                      >
-                        {course.title}
-                      </Text>
-                    </View>
-                  )}
 
-                  {isEnrolled ? (
-                    <View className="absolute right-3 top-3 flex-row items-center gap-1 rounded-full bg-brand-success px-2.5 py-1">
-                      <CheckCircle2 color="#FFFFFF" size={12} />
-                      <Text className="text-[10px] font-extrabold uppercase text-white">
-                        ENROLLED
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                <View className="p-4">
-                  <Text
-                    numberOfLines={2}
-                    className="text-lg font-extrabold text-brand-ink"
-                  >
-                    {course.title}
+            <View className="mt-3.5 flex-row flex-wrap gap-2">
+              {appSettings?.whatsapp_url ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(appSettings.whatsapp_url!)}
+                  className="flex-row items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2"
+                >
+                  <MessageCircle color="#16A34A" size={14} />
+                  <Text className="text-xs font-extrabold text-emerald-700">
+                    WhatsApp
                   </Text>
-                  {course.description ? (
-                    <Text
-                      numberOfLines={2}
-                      className="mt-1 text-xs leading-5 text-brand-muted"
-                    >
-                      {course.description}
-                    </Text>
-                  ) : null}
-
-                  <View className="mt-3 flex-row items-center justify-between">
-                    <View className="flex-row items-center gap-1.5">
-                      <UserCheck color="#64748B" size={14} />
-                      <Text className="text-xs font-semibold text-slate-700">
-                        {course.teacher?.full_name || 'Educator'}
-                      </Text>
-                    </View>
-                    <Text className="text-xs font-bold text-brand-muted">
-                      {totalLessons} {totalLessons === 1 ? 'Lesson' : 'Lessons'}
-                    </Text>
-                  </View>
-
-                  <View className="mt-4 flex-row items-center justify-between border-t border-slate-100 pt-3">
-                    <View>
-                      <Text className="text-[10px] font-bold uppercase text-brand-muted">
-                        Batch Fee
-                      </Text>
-                      <Text className="text-xl font-extrabold text-brand-ink">
-                        {isFree
-                          ? 'FREE'
-                          : `₹${Number(course.price).toLocaleString('en-IN')}`}
-                      </Text>
-                    </View>
-
-                    <View
-                      className={`rounded-xl px-4 py-2.5 ${
-                        isEnrolled ? 'bg-brand-indigo' : 'bg-brand-crimson'
-                      }`}
-                    >
-                      <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
-                        {isEnrolled ? 'Start Learning' : 'View & Enroll'}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
+                </Pressable>
+              ) : null}
+              {appSettings?.telegram_url ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(appSettings.telegram_url!)}
+                  className="flex-row items-center gap-1.5 rounded-xl bg-sky-50 px-3 py-2"
+                >
+                  <Send color="#0284C7" size={14} />
+                  <Text className="text-xs font-extrabold text-sky-700">
+                    Telegram
+                  </Text>
+                </Pressable>
+              ) : null}
+              {appSettings?.youtube_url ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(appSettings.youtube_url!)}
+                  className="flex-row items-center gap-1.5 rounded-xl bg-red-50 px-3 py-2"
+                >
+                  <Youtube color="#DC2626" size={14} />
+                  <Text className="text-xs font-extrabold text-red-700">
+                    YouTube
+                  </Text>
+                </Pressable>
+              ) : null}
+              {appSettings?.support_email ? (
+                <Pressable
+                  onPress={() =>
+                    void Linking.openURL(`mailto:${appSettings.support_email}`)
+                  }
+                  className="flex-row items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2"
+                >
+                  <Mail color="#334155" size={14} />
+                  <Text className="text-xs font-extrabold text-slate-700">
+                    Support
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => router.push('/legal?tab=privacy' as Href)}
+                className="flex-row items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2"
+              >
+                <Shield color="#334155" size={14} />
+                <Text className="text-xs font-extrabold text-slate-700">
+                  Privacy & Terms
+                </Text>
               </Pressable>
-            );
-          })
-        )}
+            </View>
+          </View>
+        </View>
       </ScrollView>
-    </SafeAreaView>
+    </ResponsiveShell>
   );
 }

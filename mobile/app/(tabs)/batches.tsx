@@ -9,8 +9,8 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { BookOpen, PlayCircle, Radio, UserCheck } from 'lucide-react-native';
+import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { Course } from '@/types';
@@ -114,26 +114,22 @@ export default function MyBatchesScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
-      <View className="flex-row items-center justify-between border-b border-brand-border bg-white px-4 py-3.5">
-        <View>
-          <Text className="text-xl font-extrabold text-brand-ink">
-            {isAdmin
-              ? 'All Platform Batches'
-              : isTeacher
-                ? 'Assigned Batches'
-                : 'My Batches'}
-          </Text>
-          <Text className="text-xs font-medium text-brand-muted">
-            {isAdmin
-              ? 'Manage & publish institute batches'
-              : isTeacher
-                ? 'Batches assigned to you by Admin'
-                : 'Active enrolled batches & live classes'}
-          </Text>
-        </View>
-      </View>
-
+    <ResponsiveShell
+      title={
+        isAdmin
+          ? 'All Platform Batches'
+          : isTeacher
+            ? 'Assigned Batches'
+            : 'My Batches'
+      }
+      subtitle={
+        isAdmin
+          ? 'Manage & publish institute batches'
+          : isTeacher
+            ? 'Batches assigned to you by Admin'
+            : 'Active enrolled batches & live classes'
+      }
+    >
       <ScrollView
         className="flex-1"
         contentContainerStyle={{ padding: 16, paddingBottom: 32 }}
@@ -266,6 +262,6 @@ export default function MyBatchesScreen() {
           ))
         )}
       </ScrollView>
-    </SafeAreaView>
+    </ResponsiveShell>
   );
 }

@@ -120,7 +120,12 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const inlineRef = useRef<YoutubeIframeRef | null>(null);
   const fullscreenRef = useRef<YoutubeIframeRef | null>(null);
-  const YoutubePlayer = useMemo(() => resolveYoutubePlayer(), []);
+  const webIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const isWeb = Platform.OS === 'web';
+  const YoutubePlayer = useMemo(
+    () => (isWeb ? null : resolveYoutubePlayer()),
+    [isWeb],
+  );
 
   const [playing, setPlaying] = useState(true);
   const [ready, setReady] = useState(false);
@@ -134,6 +139,17 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
 
   const activeRef = isFullscreen ? fullscreenRef : inlineRef;
 
+  const postWebCommand = (func: string, args: unknown[] = []) => {
+    try {
+      webIframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func, args }),
+        '*',
+      );
+    } catch {
+      // ignore iframe communication errors
+    }
+  };
+
   useEffect(() => {
     setReady(false);
     setPlayerError(null);
@@ -141,6 +157,51 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
     setDuration(0);
     setPlaying(true);
   }, [videoId]);
+
+  useEffect(() => {
+    if (!isWeb || typeof window === 'undefined') return;
+    const onMessage = (event: MessageEvent) => {
+      if (typeof event.data !== 'string') return;
+      try {
+        const payload = JSON.parse(event.data) as {
+          event?: string;
+          info?: { currentTime?: number; duration?: number; playerState?: number };
+        };
+        if (payload.event === 'onReady') {
+          setReady(true);
+        } else if (payload.event === 'infoDelivery' && payload.info) {
+          if (typeof payload.info.currentTime === 'number') {
+            setCurrentTime(payload.info.currentTime);
+          }
+          if (
+            typeof payload.info.duration === 'number' &&
+            payload.info.duration > 0
+          ) {
+            setDuration(payload.info.duration);
+          }
+          if (payload.info.playerState === 1) {
+            setPlaying(true);
+            setReady(true);
+          } else if (
+            payload.info.playerState === 2 ||
+            payload.info.playerState === 0
+          ) {
+            setPlaying(false);
+          }
+        }
+      } catch {
+        // ignore unrelated postMessage events
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [isWeb]);
+
+  useEffect(() => {
+    if (isWeb) {
+      postWebCommand('setPlaybackRate', [playbackSpeed]);
+    }
+  }, [isWeb, playbackSpeed]);
 
   useEffect(() => {
     if (!ready || !YoutubePlayer) return;
@@ -172,7 +233,7 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
     };
   }, [YoutubePlayer, isFullscreen, ready]);
 
-  if (!YoutubePlayer) {
+  if (!isWeb && !YoutubePlayer) {
     return (
       <View
         style={{ height }}
@@ -202,13 +263,30 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
   };
 
   const handleTogglePlay = () => {
-    setPlaying((prev) => !prev);
+    setPlaying((prev) => {
+      const next = !prev;
+      if (isWeb) {
+        postWebCommand(next ? 'playVideo' : 'pauseVideo');
+      }
+      return next;
+    });
     setShowCenterIcon(true);
     setTimeout(() => setShowCenterIcon(false), 900);
   };
 
   const handleSeekBy = async (deltaSeconds: number) => {
     try {
+      if (isWeb) {
+        const target = Math.max(
+          0,
+          duration > 0
+            ? Math.min(duration, currentTime + deltaSeconds)
+            : currentTime + deltaSeconds,
+        );
+        postWebCommand('seekTo', [target, true]);
+        setCurrentTime(target);
+        return;
+      }
       const ref = activeRef.current;
       const cur = (await ref?.getCurrentTime()) ?? currentTime;
       const target = Math.max(
@@ -226,13 +304,25 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
     if (isLive || duration <= 0 || barWidth <= 0) return;
     const ratio = Math.max(0, Math.min(1, locationX / barWidth));
     const target = ratio * duration;
-    activeRef.current?.seekTo(target, true);
+    if (isWeb) {
+      postWebCommand('seekTo', [target, true]);
+    } else {
+      activeRef.current?.seekTo(target, true);
+    }
     setCurrentTime(target);
   };
 
   const handleJumpToLive = () => {
     if (duration > 0) {
-      activeRef.current?.seekTo(Math.max(0, duration - 2), true);
+      const liveEdge = Math.max(0, duration - 2);
+      if (isWeb) {
+        postWebCommand('seekTo', [liveEdge, true]);
+      } else {
+        activeRef.current?.seekTo(liveEdge, true);
+      }
+    }
+    if (isWeb) {
+      postWebCommand('playVideo');
     }
     setPlaying(true);
   };
@@ -244,6 +334,7 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
   ) => {
     const cropMargin = 22;
     const iframeHeight = stageHeight + cropMargin * 2;
+    const webEmbedUrl = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?enablejsapi=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&autoplay=1&playsinline=1&fs=0`;
 
     return (
       <View
@@ -252,36 +343,63 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
       >
         <PlayerErrorBoundary>
           <View style={{ marginTop: -cropMargin, height: iframeHeight }}>
-            <YoutubePlayer
-              ref={refObj}
-              height={iframeHeight}
-              videoId={videoId}
-              play={shouldPlay}
-              playbackRate={playbackSpeed}
-              forceAndroidAutoplay={true}
-              allowWebViewZoom={false}
-              initialPlayerParams={
-                {
-                  controls: false,
-                  modestbranding: true,
-                  rel: false,
-                  iv_load_policy: 3,
-                  preventFullScreen: true,
-                  showClosedCaptions: false,
-                  loop: false,
-                } as Record<string, unknown>
-              }
-              webViewProps={{
-                allowsInlineMediaPlayback: true,
-                mediaPlaybackRequiresUserAction: false,
-                setSupportMultipleWindows: false,
-                overScrollMode: 'never',
-                bounces: false,
-              }}
-              onReady={() => setReady(true)}
-              onChangeState={handleStateChange}
-              onError={(err) => setPlayerError(err)}
-            />
+            {isWeb ? (
+              React.createElement('iframe', {
+                ref: webIframeRef,
+                src: webEmbedUrl,
+                title: 'Protected Video Stream',
+                style: {
+                  width: '100%',
+                  height: `${iframeHeight}px`,
+                  border: '0px',
+                  pointerEvents: 'none',
+                },
+                allow:
+                  'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture',
+                onLoad: () => {
+                  setReady(true);
+                  try {
+                    webIframeRef.current?.contentWindow?.postMessage(
+                      JSON.stringify({ event: 'listening' }),
+                      '*',
+                    );
+                  } catch {
+                    // ignore
+                  }
+                },
+              })
+            ) : YoutubePlayer ? (
+              <YoutubePlayer
+                ref={refObj}
+                height={iframeHeight}
+                videoId={videoId}
+                play={shouldPlay}
+                playbackRate={playbackSpeed}
+                forceAndroidAutoplay={true}
+                allowWebViewZoom={false}
+                initialPlayerParams={
+                  {
+                    controls: false,
+                    modestbranding: true,
+                    rel: false,
+                    iv_load_policy: 3,
+                    preventFullScreen: true,
+                    showClosedCaptions: false,
+                    loop: false,
+                  } as Record<string, unknown>
+                }
+                webViewProps={{
+                  allowsInlineMediaPlayback: true,
+                  mediaPlaybackRequiresUserAction: false,
+                  setSupportMultipleWindows: false,
+                  overScrollMode: 'never',
+                  bounces: false,
+                }}
+                onReady={() => setReady(true)}
+                onChangeState={handleStateChange}
+                onError={(err) => setPlayerError(err)}
+              />
+            ) : null}
           </View>
         </PlayerErrorBoundary>
 

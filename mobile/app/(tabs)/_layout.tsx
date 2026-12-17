@@ -1,4 +1,5 @@
 import React from 'react';
+import { useWindowDimensions } from 'react-native';
 import { Tabs } from 'expo-router';
 import {
   BookOpen,
@@ -12,6 +13,8 @@ import { useAuthStore } from '@/store/useAuthStore';
 
 export default function TabsLayout() {
   const role = useAuthStore((s) => s.profile?.role ?? 'student');
+  const { width } = useWindowDimensions();
+  const isDesktop = width >= 900;
 
   const homeTitle =
     role === 'admin' ? 'Admin' : role === 'teacher' ? 'Studio' : 'Home';
@@ -28,13 +31,15 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: '#D9232D',
         tabBarInactiveTintColor: '#64748B',
-        tabBarStyle: {
-          backgroundColor: '#FFFFFF',
-          borderTopColor: '#E2E8F0',
-          height: 62,
-          paddingBottom: 8,
-          paddingTop: 6,
-        },
+        tabBarStyle: isDesktop
+          ? { display: 'none' }
+          : {
+              backgroundColor: '#FFFFFF',
+              borderTopColor: '#E2E8F0',
+              height: 62,
+              paddingBottom: 8,
+              paddingTop: 6,
+            },
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '700',

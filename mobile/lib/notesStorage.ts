@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { Alert } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
 
 const STORAGE_KEY = 'techstood_downloaded_notes_v1';
 
@@ -34,6 +34,10 @@ export const getDownloadedNotes = async (): Promise<DownloadedNoteItem[]> => {
 
   try {
     const parsed = JSON.parse(raw) as DownloadedNoteItem[];
+    if (Platform.OS === 'web') {
+      return parsed;
+    }
+
     const verified: DownloadedNoteItem[] = [];
     for (const item of parsed) {
       const info = await FileSystem.getInfoAsync(item.localUri);
@@ -57,6 +61,28 @@ export const downloadLessonPdf = async (params: {
   lessonTitle: string;
   pdfUrl: string;
 }): Promise<DownloadedNoteItem> => {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined') {
+      window.open(params.pdfUrl, '_blank', 'noopener,noreferrer');
+    } else {
+      await Linking.openURL(params.pdfUrl);
+    }
+
+    const webEntry: DownloadedNoteItem = {
+      lessonId: params.lessonId,
+      courseId: params.courseId,
+      courseTitle: params.courseTitle,
+      lessonTitle: params.lessonTitle,
+      localUri: params.pdfUrl,
+      sizeBytes: 0,
+      downloadedAt: new Date().toISOString(),
+    };
+    const existing = await getDownloadedNotes();
+    const filtered = existing.filter((item) => item.lessonId !== params.lessonId);
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify([webEntry, ...filtered]));
+    return webEntry;
+  }
+
   const notesDir = await ensureNotesDir();
   const safeId = params.lessonId.replace(/[^a-zA-Z0-9_-]/g, '_');
   const targetUri = `${notesDir}${safeId}.pdf`;
@@ -90,7 +116,7 @@ export const downloadLessonPdf = async (params: {
 export const removeDownloadedNote = async (lessonId: string): Promise<void> => {
   const existing = await getDownloadedNotes();
   const target = existing.find((item) => item.lessonId === lessonId);
-  if (target) {
+  if (target && Platform.OS !== 'web') {
     await FileSystem.deleteAsync(target.localUri, { idempotent: true });
   }
   const remaining = existing.filter((item) => item.lessonId !== lessonId);
@@ -101,6 +127,15 @@ export const openOrSharePdf = async (
   localUri: string,
   title?: string,
 ): Promise<void> => {
+  if (Platform.OS === 'web') {
+    if (typeof window !== 'undefined') {
+      window.open(localUri, '_blank', 'noopener,noreferrer');
+    } else {
+      await Linking.openURL(localUri);
+    }
+    return;
+  }
+
   const available = await Sharing.isAvailableAsync();
   if (!available) {
     Alert.alert(

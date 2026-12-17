@@ -21,12 +21,16 @@ const REQUIRED_TABLES = [
   'course_doubts',
   'course_announcements',
   'coupons',
+  'home_banners',
+  'app_settings',
 ] as const;
 
 const REQUIRED_BUCKETS = [
   'course-notes',
   'course-videos',
   'doubt-images',
+  'banners',
+  'avatars',
 ] as const;
 
 const extractProjectRef = (supabaseUrl: string): string => {
@@ -78,7 +82,10 @@ const ensureStorageBuckets = async (): Promise<void> => {
     if (existingNames.has(bucket)) {
       console.log(`[Setup] Storage bucket "${bucket}" already exists.`);
     } else {
-      const isPublic = bucket === 'doubt-images';
+      const isPublic =
+        bucket === 'doubt-images' ||
+        bucket === 'banners' ||
+        bucket === 'avatars';
       const { error } = await supabaseAdmin.storage.createBucket(bucket, {
         public: isPublic,
       });

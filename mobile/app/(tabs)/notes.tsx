@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -10,7 +11,6 @@ import {
   View,
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   CheckCircle2,
   Download,
@@ -19,6 +19,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react-native';
+import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { api } from '@/lib/api';
 import {
   downloadLessonPdf,
@@ -137,6 +138,18 @@ export default function NotesScreen() {
   };
 
   const handleDelete = (item: DownloadedNoteItem) => {
+    const runDelete = async () => {
+      await removeDownloadedNote(item.lessonId);
+      setDownloaded((prev) =>
+        prev.filter((d) => d.lessonId !== item.lessonId),
+      );
+    };
+
+    if (Platform.OS === 'web') {
+      void runDelete();
+      return;
+    }
+
     Alert.alert(
       'Remove Offline PDF?',
       `Delete "${item.lessonTitle}" from device storage?`,
@@ -145,28 +158,19 @@ export default function NotesScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
-            await removeDownloadedNote(item.lessonId);
-            setDownloaded((prev) =>
-              prev.filter((d) => d.lessonId !== item.lessonId),
-            );
-          },
+          onPress: () => void runDelete(),
         },
       ],
     );
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
-      <View className="border-b border-brand-border bg-white px-4 py-3.5">
-        <Text className="text-xl font-extrabold text-brand-ink">
-          Downloads & PDF Notes
-        </Text>
-        <Text className="text-xs font-medium text-brand-muted">
-          Offline study material from your enrolled batches
-        </Text>
-
-        <View className="mt-3 flex-row items-center rounded-2xl border border-brand-border bg-slate-50 px-3.5">
+    <ResponsiveShell
+      title="Downloads & PDF Notes"
+      subtitle="Offline study material from your enrolled batches"
+    >
+      <View className="border-b border-brand-border bg-white px-4 py-3">
+        <View className="flex-row items-center rounded-2xl border border-brand-border bg-slate-50 px-3.5">
           <Search color="#64748B" size={16} />
           <TextInput
             className="ml-2 flex-1 py-2.5 text-sm font-medium text-brand-ink"
@@ -304,6 +308,6 @@ export default function NotesScreen() {
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </ResponsiveShell>
   );
 }

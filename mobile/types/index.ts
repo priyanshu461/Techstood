@@ -199,3 +199,32 @@ export interface Coupon {
   expires_at: string | null;
   created_at: string;
 }
+
+export interface HomeBanner {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  image_url: string;
+  badge_text: string | null;
+  course_id: string | null;
+  action_url: string | null;
+  order_index: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface AppSettings {
+  id: string;
+  platform_name: string;
+  tagline: string | null;
+  support_email: string | null;
+  whatsapp_url: string | null;
+  telegram_url: string | null;
+  youtube_url: string | null;
+  instagram_url: string | null;
+  website_url: string | null;
+  android_apk_url: string | null;
+  privacy_policy: string;
+  terms_of_service: string;
+  updated_at: string;
+}

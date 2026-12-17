@@ -17,8 +17,9 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.techstood.edtech",
       "infoPlist": {
-        "NSCameraUsageDescription": "Camera access is needed when you are promoted on stage during a live class.",
-        "NSMicrophoneUsageDescription": "Microphone access is needed when you speak on stage during a live class."
+        "NSCameraUsageDescription": "Camera access is needed when you are promoted on stage during a live class or upload doubt photos.",
+        "NSMicrophoneUsageDescription": "Microphone access is needed when you speak on stage during a live class.",
+        "NSPhotoLibraryUsageDescription": "Photo library access allows you to upload profile pictures, course banners, and doubt screenshots."
       }
     },
     "android": {
@@ -31,8 +32,20 @@
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.INTERNET"
       ]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/icon.png",
+      "name": "TechStood Learning",
+      "shortName": "TechStood",
+      "themeColor": "#D9232D",
+      "backgroundColor": "#F8FAFC"
     },
     "plugins": [
       "expo-router",

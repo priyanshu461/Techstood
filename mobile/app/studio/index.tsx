@@ -77,6 +77,7 @@ export default function TeacherStudioScreen() {
   const [selectedTestId, setSelectedTestId] = useState<string>('');
   const [testQuestions, setTestQuestions] = useState<MockQuestion[]>([]);
   const [loadingCourses, setLoadingCourses] = useState(true);
+  const [schemaMissingMsg, setSchemaMissingMsg] = useState<string | null>(null);
 
   // Live session state
   const [sessionTitle, setSessionTitle] = useState('');
@@ -158,25 +159,43 @@ export default function TeacherStudioScreen() {
         return;
       }
 
-      const [{ data: sessionsData }, { data: lessonsData }, { data: testsData }] =
-        await Promise.all([
-          supabase
-            .from('live_sessions')
-            .select('*')
-            .eq('course_id', courseId)
-            .order('scheduled_at', { ascending: false })
-            .limit(25),
-          supabase
-            .from('recorded_lessons')
-            .select('*')
-            .eq('course_id', courseId)
-            .order('order_index', { ascending: true }),
-          supabase
-            .from('mock_tests')
-            .select('*')
-            .eq('course_id', courseId)
-            .order('created_at', { ascending: false }),
-        ]);
+      const [
+        { data: sessionsData, error: sessionsErr },
+        { data: lessonsData, error: lessonsErr },
+        { data: testsData, error: testsErr },
+      ] = await Promise.all([
+        supabase
+          .from('live_sessions')
+          .select('*')
+          .eq('course_id', courseId)
+          .order('scheduled_at', { ascending: false })
+          .limit(25),
+        supabase
+          .from('recorded_lessons')
+          .select('*')
+          .eq('course_id', courseId)
+          .order('order_index', { ascending: true }),
+        supabase
+          .from('mock_tests')
+          .select('*')
+          .eq('course_id', courseId)
+          .order('created_at', { ascending: false }),
+      ]);
+
+      const schemaProblem =
+        testsErr?.message?.includes('schema cache') ||
+        sessionsErr?.message?.includes('schema cache') ||
+        lessonsErr?.message?.includes('schema cache') ||
+        (sessionsData?.[0] !== undefined &&
+          !Object.prototype.hasOwnProperty.call(
+            sessionsData[0],
+            'stream_provider',
+          ));
+      setSchemaMissingMsg(
+        schemaProblem
+          ? 'Your Supabase project is missing updated columns/tables (stream_provider / mock_tests). Ask Admin to run supabase/setup_all.sql in Supabase SQL Editor.'
+          : null,
+      );
 
       const tests = (testsData as MockTest[]) ?? [];
       setMySessions((sessionsData as LiveSession[]) ?? []);
@@ -793,6 +812,17 @@ export default function TeacherStudioScreen() {
         contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
       >
+        {schemaMissingMsg ? (
+          <View className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4">
+            <Text className="text-xs font-extrabold text-amber-900">
+              Database Migration Required
+            </Text>
+            <Text className="mt-1 text-xs leading-4 text-amber-800">
+              {schemaMissingMsg}
+            </Text>
+          </View>
+        ) : null}
+
         {/* Assigned Batch Selector */}
         <View className="mb-4 rounded-2xl border border-brand-border bg-white p-4">
           <Text className="mb-2 text-xs font-bold uppercase tracking-wider text-brand-muted">
