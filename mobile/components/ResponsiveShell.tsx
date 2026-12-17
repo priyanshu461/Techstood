@@ -48,12 +48,21 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
     <View className="flex-1 bg-slate-50">
       <View className="flex-1 flex-row">
         {isDesktop ? (
-          <View className="w-72 border-r border-slate-200 bg-white">
+          <View
+            style={{
+              width: 272,
+              minWidth: 272,
+              maxWidth: 272,
+              overflow: 'hidden',
+              backgroundColor: '#FFFFFF',
+            }}
+            className="border-r border-slate-200 bg-white"
+          >
             <SidebarDrawer />
           </View>
         ) : null}
 
-        <View className="flex-1">
+        <View style={{ flex: 1, minWidth: 0, backgroundColor: '#F8FAFC' }}>
           {/* Top App Header Bar (always positioned safely below system status bar) */}
           <View
             style={{ paddingTop: topPad }}
@@ -76,6 +85,8 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
                 {!isDesktop ? (
                   <Image
                     source={require('@/assets/icon.png')}
+                    style={{ width: 32, height: 32, borderRadius: 8 }}
+                    resizeMode="cover"
                     className="h-8 w-8 rounded-lg"
                   />
                 ) : null}

@@ -1294,6 +1294,12 @@ export default function CourseDetailScreen() {
                         {d.image_url ? (
                           <Image
                             source={{ uri: d.image_url }}
+                            style={{
+                              width: '100%',
+                              height: 176,
+                              borderRadius: 12,
+                              marginTop: 10,
+                            }}
                             className="mt-2.5 h-44 w-full rounded-xl bg-slate-100"
                             resizeMode="cover"
                           />

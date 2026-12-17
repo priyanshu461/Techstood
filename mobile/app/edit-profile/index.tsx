@@ -117,6 +117,8 @@ export default function EditProfileScreen() {
               {avatarUrl ? (
                 <Image
                   source={{ uri: avatarUrl }}
+                  style={{ width: 96, height: 96, borderRadius: 48 }}
+                  resizeMode="cover"
                   className="h-24 w-24 rounded-full bg-slate-200"
                 />
               ) : (

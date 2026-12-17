@@ -1264,6 +1264,12 @@ export default function HomeScreen() {
                       {bannerImageUrl ? (
                         <Image
                           source={{ uri: bannerImageUrl }}
+                          style={{
+                            width: '100%',
+                            height: 144,
+                            borderRadius: 16,
+                            marginTop: 12,
+                          }}
                           className="mt-3 h-36 w-full rounded-2xl bg-slate-100"
                           resizeMode="cover"
                         />
@@ -1383,7 +1389,8 @@ export default function HomeScreen() {
                       >
                         <Image
                           source={{ uri: b.image_url }}
-                          className="h-16 w-24 rounded-xl bg-slate-100"
+                          style={{ width: 96, height: 64, borderRadius: 12 }}
+                          className="h-16 w-24 shrink-0 rounded-xl bg-slate-100"
                           resizeMode="cover"
                         />
                         <View className="flex-1">
@@ -2537,6 +2544,7 @@ export default function HomeScreen() {
                   >
                     <Image
                       source={{ uri: banner.image_url }}
+                      style={{ width: '100%', height: '100%' }}
                       className="h-full w-full"
                       resizeMode="cover"
                     />
@@ -2789,6 +2797,7 @@ export default function HomeScreen() {
                       {course.thumbnail_url ? (
                         <Image
                           source={{ uri: course.thumbnail_url }}
+                          style={{ width: '100%', height: '100%' }}
                           className="h-full w-full"
                           resizeMode="cover"
                         />

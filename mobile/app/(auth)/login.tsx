@@ -187,6 +187,8 @@ export default function LoginScreen() {
                   <View className="flex-row items-center gap-3">
                     <Image
                       source={require('@/assets/icon.png')}
+                      style={{ width: 48, height: 48, borderRadius: 14 }}
+                      resizeMode="cover"
                       className="h-12 w-12 rounded-2xl"
                     />
                     <View>
@@ -263,6 +265,8 @@ export default function LoginScreen() {
                 <View className="flex-row items-center gap-3">
                   <Image
                     source={require('@/assets/icon.png')}
+                    style={{ width: 48, height: 48, borderRadius: 14 }}
+                    resizeMode="cover"
                     className="h-12 w-12 rounded-2xl shadow-sm"
                   />
                   <View>

@@ -92,6 +92,8 @@ export default function ProfileScreen() {
                 {profile?.avatar_url ? (
                   <Image
                     source={{ uri: profile.avatar_url }}
+                    style={{ width: 56, height: 56, borderRadius: 16 }}
+                    resizeMode="cover"
                     className="h-14 w-14 rounded-2xl bg-slate-200"
                   />
                 ) : (

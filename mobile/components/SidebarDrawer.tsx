@@ -189,12 +189,14 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     <View className="flex-1 bg-white">
       {/* Brand + Close Header */}
       <View className="flex-row items-center justify-between border-b border-slate-100 px-5 pb-4 pt-5">
-        <View className="flex-row items-center gap-2.5">
+        <View className="flex-1 flex-row items-center gap-2.5 pr-2">
           <Image
             source={require('@/assets/icon.png')}
-            className="h-9 w-9 rounded-xl"
+            style={{ width: 36, height: 36, borderRadius: 10 }}
+            resizeMode="cover"
+            className="h-9 w-9 shrink-0 rounded-xl"
           />
-          <View>
+          <View className="flex-1">
             <Text className="text-base font-extrabold text-brand-ink">
               TechStood
             </Text>
@@ -221,7 +223,9 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         {profile?.avatar_url ? (
           <Image
             source={{ uri: profile.avatar_url }}
-            className="h-11 w-11 rounded-full bg-slate-200"
+            style={{ width: 44, height: 44, borderRadius: 22 }}
+            resizeMode="cover"
+            className="h-11 w-11 shrink-0 rounded-full bg-slate-200"
           />
         ) : (
           <View className="h-11 w-11 items-center justify-center rounded-full bg-brand-crimson">
