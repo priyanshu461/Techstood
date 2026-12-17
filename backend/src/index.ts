@@ -64,12 +64,53 @@ const webAppDir = candidateWebDirs.find((dir) =>
 );
 
 if (webAppDir) {
-  app.use(express.static(webAppDir));
+  app.use(
+    express.static(webAppDir, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        const normalized = filePath.replace(/\\/g, '/');
+        if (
+          normalized.endsWith('/index.html') ||
+          normalized.endsWith('/sw.js') ||
+          normalized.endsWith('/manifest.webmanifest') ||
+          normalized.endsWith('/app-version.json')
+        ) {
+          res.setHeader(
+            'Cache-Control',
+            'no-store, no-cache, must-revalidate',
+          );
+          return;
+        }
+
+        if (
+          normalized.includes('/_expo/static/') ||
+          normalized.includes('/assets/')
+        ) {
+          res.setHeader(
+            'Cache-Control',
+            'public, max-age=31536000, immutable',
+          );
+          return;
+        }
+
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+      },
+    }),
+  );
+
   app.get('*', (req: Request, res: Response, next: NextFunction) => {
-    if (req.path.startsWith('/api/') || req.path === '/health') {
+    if (
+      req.path.startsWith('/api/') ||
+      req.path === '/health' ||
+      req.path.startsWith('/_expo/') ||
+      req.path.startsWith('/assets/') ||
+      /\.[a-z0-9]+$/i.test(req.path)
+    ) {
       next();
       return;
     }
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.sendFile(path.join(webAppDir, 'index.html'));
   });
 }

@@ -27,6 +27,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react-native';
+import { isElectronDesktop } from '@/lib/desktopBridge';
 import { useAuthStore } from '@/store/useAuthStore';
 import { usePwaInstall } from '@/lib/pwa';
 
@@ -315,7 +316,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           })}
         </View>
 
-        {Platform.OS === 'web' || canInstall ? (
+        {!isElectronDesktop() && (Platform.OS === 'web' || canInstall) ? (
           <Pressable
             onPress={handleInstallDesktop}
             className="mt-4 flex-row items-center gap-2.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5"
@@ -330,6 +331,18 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
               </Text>
             </View>
           </Pressable>
+        ) : isElectronDesktop() ? (
+          <View className="mt-4 flex-row items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+            <MonitorDown color="#0F172A" size={18} />
+            <View className="flex-1">
+              <Text className="text-xs font-extrabold text-brand-ink">
+                Windows Desktop Edition
+              </Text>
+              <Text className="text-[10px] text-slate-500">
+                Native installed TechStood app
+              </Text>
+            </View>
+          </View>
         ) : null}
       </ScrollView>
 

@@ -89,3 +89,32 @@ jobs:
           npx expo export --platform android --output-dir .tmp-ci-android --clear
           rm -rf .tmp-ci-android
 
+      - name: Validate Expo Web PWA export & app-version.json
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          EXPO_PUBLIC_API_URL: https://techstood.onrender.com
+          EXPO_PUBLIC_VERSION_CHECK_URL: https://techstood.onrender.com/app-version.json
+        run: |
+          npx expo export --platform web --output-dir .tmp-ci-web --clear
+          test -f .tmp-ci-web/index.html
+          test -f .tmp-ci-web/sw.js
+          test -f .tmp-ci-web/manifest.webmanifest
+          test -f .tmp-ci-web/app-version.json
+          node -e "
+            const fs = require('fs');
+            const v = JSON.parse(fs.readFileSync('.tmp-ci-web/app-version.json', 'utf8'));
+            if (v.packageId !== 'com.techstood.edtech') throw new Error('Invalid packageId in app-version.json');
+            if (!v.apkDownloadUrl.startsWith('https://')) throw new Error('apkDownloadUrl must use HTTPS');
+            console.log('Web PWA export & app-version.json verified:', v.latestVersion, 'build', v.latestBuildNumber);
+          "
+          rm -rf .tmp-ci-web
+
+      - name: Validate Desktop Electron TypeScript & Security Tests
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run typecheck
+          npm run test
+

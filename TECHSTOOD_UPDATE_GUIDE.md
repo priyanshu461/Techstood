@@ -50,18 +50,20 @@ In [mobile/eas.json](mobile/eas.json):
    - Runs `npm ci`
    - Runs `backend` TypeScript check & build
    - Runs `mobile` TypeScript check & unit tests (`npm --workspace=mobile test`)
-   - Validates `expo config`, `eas.json` channels, and `expo export --platform android` bundle compilation
+   - Validates `expo config`, `eas.json` channels, `expo export --platform android`, and `expo export --platform web` + `app-version.json`
 2. **[release-staging.yml](.github/workflows/release-staging.yml)**: Manual `workflow_dispatch` on `develop` or `staging` to publish an OTA update (`staging` branch) or build a `staging` APK after CI passes.
 3. **[release-ota-production.yml](.github/workflows/release-ota-production.yml)**: Manual `workflow_dispatch` strictly on `main`, protected by `environment: production` and explicit confirmation input (`PUBLISH_PRODUCTION_OTA`).
 4. **[release-apk-production.yml](.github/workflows/release-apk-production.yml)**: Manual `workflow_dispatch` strictly on `main`, protected by `environment: production` and confirmation (`BUILD_PRODUCTION_ANDROID`), computing `sha256sum`, generating `app-version-manifest.json`, and creating a **Draft** GitHub Release.
+5. **[release-web-production.yml](.github/workflows/release-web-production.yml)**: Automatically triggered after `TechStood CI` passes on an approved merge to `main` (or manual `workflow_dispatch` on `main` with `DEPLOY_WEB_PRODUCTION`), gated by `environment: production`. Exports Expo Web PWA into `backend/web-app/`, syncs changed bundles (`[skip ci]`), and invokes Render's Deploy Hook.
 
 ---
 
 ## 5. Required GitHub Secrets & Environments
 Under **GitHub Repository -> Settings -> Secrets and variables -> Actions**:
-- `EXPO_TOKEN` *(Required)*: Expo personal/robot access token from `https://expo.dev/settings/access-tokens`.
+- `EXPO_TOKEN` *(Required for EAS)*: Expo access token from `https://expo.dev/settings/access-tokens`.
 - `EXPO_PUBLIC_SUPABASE_URL` *(Required)*: `https://tijglddlmatjzlyiaaqa.supabase.co`
 - `EXPO_PUBLIC_SUPABASE_ANON_KEY` *(Required)*: Public Supabase anon/publishable key.
+- `RENDER_DEPLOY_HOOK_URL` *(Recommended for CI-gated Web CD)*: Render Deploy Hook URL from Render Dashboard -> `techstood-edtech-api` -> **Settings -> Deploy Hook**.
 
 Under **GitHub Repository -> Settings -> Environments**:
 - Create an environment named **`production`** with **Required reviewers** enabled so production OTA and APK workflows require human approval before running.
@@ -236,4 +238,40 @@ npx expo export --platform android --output-dir .tmp-verify --clear
 Because `expo-updates`, `expo-application`, `expo-intent-launcher`, `expo-crypto`, `updates.url`, `runtimeVersion`, and `REQUEST_INSTALL_PACKAGES` are native additions that were not compiled into previous APKs:
 - **Existing Android installs (such as build `b96952b6` and earlier) CANNOT receive OTA updates until users install one new APK built after these changes (`staging` / `production`).**
 - Once users install that new APK (`runtimeVersion: 1.0.0`), all subsequent JS/UI releases on matching `1.0.0` ship Over-The-Air automatically without APK downloads.
+
+---
+
+## 19. Web Deployment & Render PWA CI/CD Architecture
+- **Production Service (`render.yaml`):**
+  - Render Service Name: `techstood-edtech-api` (`https://techstood.onrender.com`)
+  - Runtime & Plan: Node Web Service (`plan: free`, `rootDir: backend`)
+  - Build Command: `npm install --include=dev && npm run build` (compiles TypeScript API only — Metro Web bundling stays in GitHub Actions / local workstation to avoid 512 MB Free Tier OOM crashes)
+  - Start Command: `npm start` (`node dist/index.js`)
+  - Health Check: `/health`
+- **How Express Serves Both Backend APIs & Web PWA ([backend/src/index.ts](backend/src/index.ts)):**
+  - API routes (`/health`, `/api/auth`, `/api/livekit`, `/api/videos`, `/api/payments`) always execute first.
+  - Static Web PWA files are served from `backend/web-app/` with strict caching rules:
+    - `/index.html`, `/sw.js`, `/manifest.webmanifest`, `/app-version.json`: `Cache-Control: no-store, no-cache, must-revalidate` so Cloudflare/browsers never serve stale HTML or stale native APK version manifests.
+    - `/_expo/static/*` & `/assets/*` (content-hashed files): `Cache-Control: public, max-age=31536000, immutable` for instant Desktop loads.
+    - Missing static files with extensions (`.json`, `.js`, `.css`, `.png`) or `/_expo/*` paths return HTTP `404` rather than falling back to `index.html`.
+- **Service Worker Reliability ([mobile/public/sw.js](mobile/public/sw.js) & [mobile/lib/pwa.ts](mobile/lib/pwa.ts)):**
+  - Registers `/sw.js` with `updateViaCache: 'none'` and calls `registration.update()` when the tab regains focus.
+  - Excludes `/api/*`, `/health`, `/app-version.json`, and external origins from caching; uses network-first (`no-store`) for HTML navigations and cache-first for content-hashed bundles.
+  - Auto-reloads once on `controllerchange` when a new service worker replaces an existing active worker.
+- **Local Web Build & Smoke Verification:**
+  ```powershell
+  # 1. Export Web PWA into backend/web-app
+  npm run build:web
+
+  # 2. Build Express backend
+  npm --workspace=backend run build
+
+  # 3. Start locally on a test port and verify HTTP status & headers
+  cd d:\TechStood\backend
+  $env:PORT=4012; node dist/index.js
+  ```
+- **Render Auto-Deploy vs CI-Gated Hook:**
+  - Render currently auto-deploys commits pushed to `main`.
+  - For strict CI-gated Web deployments: in Render Dashboard -> `techstood-edtech-api` -> **Settings**, set **Auto-Deploy** to **No**, copy your **Deploy Hook** URL into GitHub Secret `RENDER_DEPLOY_HOOK_URL`, and let [release-web-production.yml](.github/workflows/release-web-production.yml) export `backend/web-app/` and deploy to Render only after `TechStood CI` passes and `production` environment approval is granted.
+
 

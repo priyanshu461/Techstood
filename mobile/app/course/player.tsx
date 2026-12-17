@@ -27,6 +27,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StealthYouTubePlayer } from '@/components/StealthYouTubePlayer';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
+import { getDesktopBridge } from '@/lib/desktopBridge';
 import {
   downloadLessonPdf,
   getDownloadedNotes,
@@ -61,6 +62,14 @@ const formatSeconds = (totalSeconds: number): string => {
 
 export default function CoursePlayerScreen() {
   usePreventScreenCapture();
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    void bridge?.setContentProtection(true);
+    return () => {
+      void bridge?.setContentProtection(false);
+    };
+  }, []);
 
   const router = useRouter();
   const params = useLocalSearchParams<{

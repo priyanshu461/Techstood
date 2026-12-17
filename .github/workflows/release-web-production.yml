@@ -1,0 +1,109 @@
+name: TechStood Production Web Deploy (Render)
+
+on:
+  workflow_run:
+    workflows:
+      - TechStood CI
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      confirm_web_deploy:
+        description: 'Type DEPLOY_WEB_PRODUCTION to build and deploy Web PWA to Render'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy_web_to_render:
+    name: Export Expo Web PWA & Trigger Render Deploy
+    runs-on: ubuntu-latest
+    environment: production
+    if: >
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main' &&
+       inputs.confirm_web_deploy == 'DEPLOY_WEB_PRODUCTION')
+
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Verify backend TypeScript & build
+        run: |
+          npm --workspace=backend run typecheck
+          npm --workspace=backend run build
+
+      - name: Export production Expo Web PWA into backend/web-app
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_API_URL: https://techstood.onrender.com
+          EXPO_PUBLIC_VERSION_CHECK_URL: https://techstood.onrender.com/app-version.json
+          EXPO_PUBLIC_APP_ENV: production
+        run: |
+          if [ -z "$EXPO_PUBLIC_SUPABASE_URL" ] || [ -z "$EXPO_PUBLIC_SUPABASE_ANON_KEY" ]; then
+            echo "ERROR: EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY secrets are required."
+            exit 1
+          fi
+          npx expo export --platform web --output-dir ../backend/web-app --clear
+          test -f ../backend/web-app/index.html
+          test -f ../backend/web-app/sw.js
+          test -f ../backend/web-app/manifest.webmanifest
+          test -f ../backend/web-app/app-version.json
+
+      - name: Upload built Web PWA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: techstood-web-app-bundle
+          path: backend/web-app
+          retention-days: 14
+
+      - name: Sync backend/web-app to main if changed
+        run: |
+          if [ -n "$(git status --porcelain backend/web-app)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add backend/web-app
+            git commit -m "chore(web): export latest web-app bundle [skip ci]"
+            git push origin main
+          else
+            echo "backend/web-app is already up to date on main."
+          fi
+
+      - name: Trigger Render Deploy Hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "NOTICE: RENDER_DEPLOY_HOOK_URL secret is not configured."
+            echo "If Render Auto-Deploy is enabled on main, pushing the web-app commit triggers deploy automatically."
+            echo "For strict CI-gated deploys, disable Auto-Deploy in Render and add RENDER_DEPLOY_HOOK_URL to GitHub Secrets."
+            exit 0
+          fi
+          curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo "Render deployment triggered via Deploy Hook."

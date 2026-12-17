@@ -1,0 +1,31 @@
+{
+  "name": "techstood-desktop",
+  "version": "1.0.0",
+  "description": "TechStood Official Windows Desktop Application",
+  "main": "dist/main.js",
+  "private": true,
+  "author": "TechStood Learning",
+  "license": "UNLICENSED",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:ts": "tsc",
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "prepare:icon": "node scripts/prepare-icon.mjs",
+    "start": "npm run build:ts && electron .",
+    "dev": "npm run build:ts && npm run prepare:web && electron .",
+    "pack:dir": "npm run build:ts && npm run prepare:web && npm run prepare:icon && electron-builder --win --dir --config electron-builder.yml",
+    "dist:win": "npm run build:ts && npm run prepare:web && npm run prepare:icon && node scripts/build-win.mjs",
+    "test": "tsx --test src/__tests__/*.test.ts"
+  },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "electron": "^35.2.0",
+    "electron-builder": "^25.1.8",
+    "png-to-ico": "^2.1.8",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

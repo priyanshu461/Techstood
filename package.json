@@ -15,6 +15,7 @@
     "build:backend": "npm --workspace=backend run build",
     "typecheck:backend": "npm --workspace=backend run typecheck",
     "dev:mobile": "npm --workspace=mobile run start",
+    "build:web": "npm --workspace=mobile exec -- expo export --platform web --output-dir ../backend/web-app --clear",
     "typecheck:mobile": "npm --workspace=mobile run typecheck",
     "build:android:dev": "npm --workspace=mobile exec -- eas-cli build --platform android --profile development",
     "build:android:preview": "npm --workspace=mobile exec -- eas-cli build --platform android --profile preview",

@@ -33,6 +33,10 @@ import {
   getInstalledAppVersion,
 } from '@/lib/apkUpdater';
 import {
+  getDesktopBridge,
+  isElectronDesktop,
+} from '@/lib/desktopBridge';
+import {
   checkAndFetchOtaUpdate,
   getOtaDiagnostics,
 } from '@/lib/otaUpdates';
@@ -96,6 +100,43 @@ export default function SettingsScreen() {
     setCheckingUpdates(true);
     setUpdateFeedback(null);
     try {
+      const desktop = getDesktopBridge();
+      if (desktop) {
+        const res = await desktop.checkForUpdates();
+        if (
+          res.status === 'available' ||
+          res.status === 'downloading' ||
+          res.status === 'downloaded'
+        ) {
+          setManualPrompt({
+            kind: 'desktop',
+            version: res.version || installedVersion.version,
+            releaseNotes: res.releaseNotes,
+            downloaded: res.status === 'downloaded',
+            percent: res.percent,
+            isMandatory: false,
+          });
+          return;
+        }
+        if (res.status === 'disabled-in-dev') {
+          setUpdateFeedback(
+            res.message ||
+              'Desktop auto-updates are active in packaged Windows .exe builds.',
+          );
+          return;
+        }
+        if (res.status === 'error') {
+          setUpdateFeedback(
+            res.message || 'Unable to check desktop updates.',
+          );
+          return;
+        }
+        setUpdateFeedback(
+          `Windows Desktop app is up to date (v${res.version || installedVersion.version}).`,
+        );
+        return;
+      }
+
       const [apkResult, otaResult] = await Promise.all([
         checkNativeApkUpdate(true),
         checkAndFetchOtaUpdate('manual'),
@@ -339,7 +380,7 @@ export default function SettingsScreen() {
               Desktop application.
             </Text>
 
-            {Platform.OS === 'web' || canInstall ? (
+            {!isElectronDesktop() && (Platform.OS === 'web' || canInstall) ? (
               <Pressable
                 onPress={handleInstallDesktop}
                 className="mt-4 flex-row items-center justify-center gap-2 rounded-2xl bg-indigo-600 py-3"
@@ -349,6 +390,12 @@ export default function SettingsScreen() {
                   Install TechStood Desktop App
                 </Text>
               </Pressable>
+            ) : isElectronDesktop() ? (
+              <View className="mt-3 rounded-2xl border border-indigo-100 bg-indigo-50 p-3">
+                <Text className="text-xs font-extrabold text-indigo-900">
+                  Running Native Windows Desktop Edition
+                </Text>
+              </View>
             ) : null}
           </View>
 

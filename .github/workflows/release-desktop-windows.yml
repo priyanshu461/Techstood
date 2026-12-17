@@ -1,0 +1,133 @@
+name: TechStood Windows Desktop Release (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_channel:
+        description: 'Target release channel'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+      release_notes:
+        description: 'Windows desktop release notes'
+        required: true
+        default: 'TechStood Windows Desktop update'
+        type: string
+      confirm_production:
+        description: 'For production channel on main, type RELEASE_WINDOWS_DESKTOP'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  ci_gate:
+    uses: ./.github/workflows/ci.yml
+
+  build_windows_desktop:
+    name: Build Windows NSIS Installer (${{ inputs.release_channel }})
+    needs: ci_gate
+    runs-on: windows-latest
+    environment: ${{ inputs.release_channel }}
+    if: >
+      (inputs.release_channel == 'staging' &&
+       (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/develop')) ||
+      (inputs.release_channel == 'production' &&
+       github.ref == 'refs/heads/main' &&
+       inputs.confirm_production == 'RELEASE_WINDOWS_DESKTOP')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Install workspace & desktop dependencies
+        run: |
+          npm ci
+          npm --prefix desktop ci
+
+      - name: Run Desktop TypeScript & Security tests
+        run: |
+          npm --prefix desktop run typecheck
+          npm --prefix desktop run test
+
+      - name: Export Expo Web build for Electron bundling
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_API_URL: https://techstood.onrender.com
+          EXPO_PUBLIC_VERSION_CHECK_URL: https://techstood.onrender.com/app-version.json
+          EXPO_PUBLIC_APP_ENV: ${{ inputs.release_channel }}
+        run: |
+          if (-not $env:EXPO_PUBLIC_SUPABASE_URL -or -not $env:EXPO_PUBLIC_SUPABASE_ANON_KEY) {
+            throw "EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY secrets are required."
+          }
+          npx expo export --platform web --output-dir ..\backend\web-app --clear
+
+      - name: Build Windows NSIS .exe Installer & Updater Metadata
+        working-directory: desktop
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+        run: |
+          npm run dist:win
+
+      - name: Compute SHA-256 Checksums
+        id: hash
+        working-directory: desktop/release
+        run: |
+          $exe = Get-ChildItem -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No NSIS .exe installer generated." }
+          $sha = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          "$sha  $($exe.Name)" | Out-File -FilePath SHA256SUMS.txt -Encoding ascii
+          $ver = (Get-Content ..\package.json | ConvertFrom-Json).version
+          "exe_name=$($exe.Name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha256=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "app_version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Generated $($exe.Name) SHA256=$sha"
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: techstood-windows-${{ inputs.release_channel }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/latest.yml
+            desktop/release/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Create Draft GitHub Release (Production Only — Manual Approval Required to Publish)
+        if: inputs.release_channel == 'production'
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: false
+          tag_name: desktop-v${{ steps.hash.outputs.app_version }}
+          name: TechStood Windows Desktop v${{ steps.hash.outputs.app_version }}
+          body: |
+            ## TechStood Windows Desktop Release (v${{ steps.hash.outputs.app_version }})
+            - **Installer:** `${{ steps.hash.outputs.exe_name }}`
+            - **SHA-256:** `${{ steps.hash.outputs.sha256 }}`
+            - **Notes:** ${{ inputs.release_notes }}
+
+            > Includes `latest.yml` and `.blockmap` for `electron-updater` auto-updates. Review and publish manually when ready.
+          files: |
+            desktop/release/*.exe
+            desktop/release/*.blockmap
+            desktop/release/latest.yml
+            desktop/release/SHA256SUMS.txt

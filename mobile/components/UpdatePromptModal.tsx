@@ -19,6 +19,7 @@ import {
   downloadVerifyAndInstallApk,
   type RemoteApkVersionConfig,
 } from '@/lib/apkUpdater';
+import { getDesktopBridge } from '@/lib/desktopBridge';
 import {
   dismissOptionalOtaUpdate,
   reloadIntoDownloadedOta,
@@ -38,6 +39,14 @@ export type ActiveUpdatePrompt =
       installedVersion: string;
       installedBuild: number;
       isMandatory: boolean;
+    }
+  | {
+      kind: 'desktop';
+      version: string;
+      releaseNotes?: string;
+      downloaded: boolean;
+      percent?: number;
+      isMandatory?: boolean;
     };
 
 interface UpdatePromptModalProps {
@@ -56,7 +65,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
 
   if (!prompt) return null;
 
-  const isMandatory = prompt.isMandatory;
+  const isMandatory = Boolean(prompt.isMandatory);
 
   const handlePrimaryAction = async () => {
     setErrorMsg(null);
@@ -67,6 +76,16 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
         await reloadIntoDownloadedOta();
         setSuccessMsg('Update applied! Reloading app...');
         onDismiss();
+      } else if (prompt.kind === 'desktop') {
+        const bridge = getDesktopBridge();
+        if (!bridge) {
+          throw new Error('Desktop updater bridge is unavailable.');
+        }
+        if (prompt.downloaded) {
+          await bridge.installUpdate();
+        } else {
+          await bridge.checkForUpdates();
+        }
       } else {
         setDownloadPct(0);
         const { checksumVerified } = await downloadVerifyAndInstallApk(
@@ -94,7 +113,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
     if (isMandatory || busy) return;
     if (prompt.kind === 'ota') {
       await dismissOptionalOtaUpdate(prompt.updateId);
-    } else {
+    } else if (prompt.kind === 'apk') {
       await dismissOptionalApkUpdate(prompt.remote.latestBuildNumber);
     }
     setErrorMsg(null);
@@ -102,6 +121,11 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
     setDownloadPct(null);
     onDismiss();
   };
+
+  const pctValue =
+    prompt.kind === 'desktop'
+      ? (prompt.percent ?? null)
+      : downloadPct;
 
   return (
     <Modal
@@ -122,7 +146,7 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
               isMandatory ? 'bg-red-50' : 'bg-indigo-50'
             }`}
           >
-            {prompt.kind === 'apk' ? (
+            {prompt.kind === 'apk' || prompt.kind === 'desktop' ? (
               <Download
                 color={isMandatory ? '#D9232D' : '#1E293B'}
                 size={24}
@@ -137,9 +161,11 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
           <Text className="mt-4 text-xl font-extrabold text-brand-ink">
             {isMandatory
               ? 'Required Update Needed'
-              : prompt.kind === 'apk'
-                ? 'New App Version Available'
-                : 'New Update Available'}
+              : prompt.kind === 'desktop'
+                ? `Desktop Update v${prompt.version}`
+                : prompt.kind === 'apk'
+                  ? 'New App Version Available'
+                  : 'New Update Available'}
           </Text>
 
           {prompt.kind === 'ota' ? (
@@ -152,6 +178,21 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                 <CheckCircle2 color="#059669" size={16} />
                 <Text className="flex-1 text-xs font-bold text-emerald-800">
                   Ready to apply — your session and offline notes stay intact.
+                </Text>
+              </View>
+            </>
+          ) : prompt.kind === 'desktop' ? (
+            <>
+              <Text className="mt-1.5 text-xs leading-5 text-slate-600">
+                {prompt.releaseNotes ||
+                  'A new release of TechStood Desktop for Windows is ready.'}
+              </Text>
+              <View className="mt-3 flex-row items-center gap-2 rounded-2xl bg-indigo-50 px-3.5 py-2.5">
+                <ShieldCheck color="#4F46E5" size={16} />
+                <Text className="flex-1 text-xs font-bold text-indigo-900">
+                  {prompt.downloaded
+                    ? 'Downloaded in background — click Restart and Install to apply.'
+                    : 'Downloading Windows update package in background...'}
                 </Text>
               </View>
             </>
@@ -184,19 +225,21 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </>
           )}
 
-          {downloadPct !== null ? (
+          {pctValue !== null ? (
             <View className="mt-4">
               <View className="flex-row justify-between">
                 <Text className="text-[11px] font-bold text-slate-600">
-                  Downloading APK...
+                  {prompt.kind === 'desktop'
+                    ? 'Downloading Windows Update...'
+                    : 'Downloading APK...'}
                 </Text>
                 <Text className="text-[11px] font-extrabold text-brand-crimson">
-                  {downloadPct}%
+                  {pctValue}%
                 </Text>
               </View>
               <View className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-200">
                 <View
-                  style={{ width: `${downloadPct}%` }}
+                  style={{ width: `${pctValue}%` }}
                   className="h-full rounded-full bg-brand-crimson"
                 />
               </View>
@@ -219,26 +262,30 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </View>
           ) : null}
 
-          <Pressable
-            onPress={handlePrimaryAction}
-            disabled={busy}
-            className="mt-5 flex-row items-center justify-center gap-2 rounded-2xl bg-brand-crimson py-3.5"
-          >
-            {busy ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <>
-                <RefreshCw color="#FFFFFF" size={16} />
-                <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
-                  {errorMsg
-                    ? 'Retry Update'
-                    : prompt.kind === 'apk'
-                      ? 'Download & Install APK'
-                      : 'Update Now'}
-                </Text>
-              </>
-            )}
-          </Pressable>
+          {(prompt.kind !== 'desktop' || prompt.downloaded) ? (
+            <Pressable
+              onPress={handlePrimaryAction}
+              disabled={busy}
+              className="mt-5 flex-row items-center justify-center gap-2 rounded-2xl bg-brand-crimson py-3.5"
+            >
+              {busy ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <>
+                  <RefreshCw color="#FFFFFF" size={16} />
+                  <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
+                    {errorMsg
+                      ? 'Retry Update'
+                      : prompt.kind === 'desktop'
+                        ? 'Restart and Install'
+                        : prompt.kind === 'apk'
+                          ? 'Download & Install APK'
+                          : 'Update Now'}
+                  </Text>
+                </>
+              )}
+            </Pressable>
+          ) : null}
 
           {!isMandatory ? (
             <Pressable
@@ -254,4 +301,3 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
     </Modal>
   );
 };
-

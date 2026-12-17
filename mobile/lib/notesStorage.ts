@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Alert, Linking, Platform } from 'react-native';
+import { getDesktopBridge } from '@/lib/desktopBridge';
 
 const STORAGE_KEY = 'techstood_downloaded_notes_v1';
 
@@ -62,6 +63,35 @@ export const downloadLessonPdf = async (params: {
   pdfUrl: string;
 }): Promise<DownloadedNoteItem> => {
   if (Platform.OS === 'web') {
+    const desktop = getDesktopBridge();
+    if (desktop) {
+      const saved = await desktop.saveAndOpenPdf(
+        params.pdfUrl,
+        `${params.courseTitle}-${params.lessonTitle}`,
+      );
+      if (saved.canceled) {
+        throw new Error('Download canceled.');
+      }
+      const desktopEntry: DownloadedNoteItem = {
+        lessonId: params.lessonId,
+        courseId: params.courseId,
+        courseTitle: params.courseTitle,
+        lessonTitle: params.lessonTitle,
+        localUri: params.pdfUrl,
+        sizeBytes: 0,
+        downloadedAt: new Date().toISOString(),
+      };
+      const existing = await getDownloadedNotes();
+      const filtered = existing.filter(
+        (item) => item.lessonId !== params.lessonId,
+      );
+      await AsyncStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify([desktopEntry, ...filtered]),
+      );
+      return desktopEntry;
+    }
+
     if (typeof window !== 'undefined') {
       window.open(params.pdfUrl, '_blank', 'noopener,noreferrer');
     } else {
@@ -128,6 +158,12 @@ export const openOrSharePdf = async (
   title?: string,
 ): Promise<void> => {
   if (Platform.OS === 'web') {
+    const desktop = getDesktopBridge();
+    if (desktop) {
+      await desktop.saveAndOpenPdf(localUri, title || 'TechStood-Notes');
+      return;
+    }
+
     if (typeof window !== 'undefined') {
       window.open(localUri, '_blank', 'noopener,noreferrer');
     } else {

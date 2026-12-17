@@ -51,6 +51,7 @@ import {
 import { StageGrid } from '@/components/classroom/StageGrid';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
+import { getDesktopBridge } from '@/lib/desktopBridge';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { LiveSession, StageRole, StreamProvider } from '@/types';
@@ -128,6 +129,14 @@ type BottomTab = 'chat' | 'polls';
 
 export default function ClassroomScreen() {
   usePreventScreenCapture();
+
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    void bridge?.setContentProtection(true);
+    return () => {
+      void bridge?.setContentProtection(false);
+    };
+  }, []);
 
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   const router = useRouter();

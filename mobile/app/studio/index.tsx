@@ -812,6 +812,7 @@ export default function TeacherStudioScreen() {
         contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
       >
+        <View className="mx-auto w-full max-w-5xl">
         {schemaMissingMsg ? (
           <View className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-4">
             <Text className="text-xs font-extrabold text-amber-900">
@@ -1554,6 +1555,7 @@ export default function TeacherStudioScreen() {
             </Pressable>
           </>
         )}
+        </View>
       </ScrollView>
 
       {/* Session Attendance Sheet Modal */}

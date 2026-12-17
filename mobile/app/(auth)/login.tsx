@@ -28,6 +28,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react-native';
+import { isElectronDesktop } from '@/lib/desktopBridge';
 import { usePwaInstall } from '@/lib/pwa';
 import { supabase } from '@/lib/supabase';
 
@@ -244,7 +245,7 @@ export default function LoginScreen() {
                   </View>
                 </View>
 
-                {canInstall || Platform.OS === 'web' ? (
+                {!isElectronDesktop() && (canInstall || Platform.OS === 'web') ? (
                   <Pressable
                     onPress={handleInstallDesktop}
                     className="mt-8 flex-row items-center justify-center gap-2 rounded-2xl border border-slate-700 bg-slate-800 px-4 py-3"

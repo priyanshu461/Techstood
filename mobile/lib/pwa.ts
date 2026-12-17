@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
+import { isElectronDesktop } from '@/lib/desktopBridge';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -12,7 +13,12 @@ const listeners = new Set<() => void>();
 let initialized = false;
 
 export const initPwaSupport = () => {
-  if (Platform.OS !== 'web' || typeof window === 'undefined' || initialized) {
+  if (
+    Platform.OS !== 'web' ||
+    typeof window === 'undefined' ||
+    isElectronDesktop() ||
+    initialized
+  ) {
     return;
   }
   initialized = true;
@@ -28,9 +34,29 @@ export const initPwaSupport = () => {
   }
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // ignore registration issues in dev mode
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let refreshing = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshing) return;
+      refreshing = true;
+      window.location.reload();
     });
+
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((registration) => {
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              registration.update().catch(() => undefined);
+            }
+          });
+        }
+      })
+      .catch(() => {
+        // ignore registration issues in dev mode
+      });
   }
 
   window.addEventListener('beforeinstallprompt', (event) => {

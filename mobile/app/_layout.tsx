@@ -13,6 +13,7 @@ import {
   type ActiveUpdatePrompt,
 } from '@/components/UpdatePromptModal';
 import { checkNativeApkUpdate } from '@/lib/apkUpdater';
+import { getDesktopBridge } from '@/lib/desktopBridge';
 import { checkAndFetchOtaUpdate } from '@/lib/otaUpdates';
 import { hasShownPermissionsPrompt } from '@/lib/permissions';
 import { initPwaSupport } from '@/lib/pwa';
@@ -112,9 +113,30 @@ export default function RootLayout() {
       }
     });
 
+    const desktop = getDesktopBridge();
+    const unsubscribeDesktop = desktop
+      ? desktop.onUpdateStatus((evt) => {
+          if (
+            evt.status === 'available' ||
+            evt.status === 'downloading' ||
+            evt.status === 'downloaded'
+          ) {
+            setActiveUpdatePrompt({
+              kind: 'desktop',
+              version: evt.version || 'Latest',
+              releaseNotes: evt.releaseNotes,
+              downloaded: evt.status === 'downloaded',
+              percent: evt.percent,
+              isMandatory: false,
+            });
+          }
+        })
+      : undefined;
+
     return () => {
       clearTimeout(startupTimer);
       appStateSub.remove();
+      unsubscribeDesktop?.();
     };
   }, [runBackgroundUpdateChecks]);
 
