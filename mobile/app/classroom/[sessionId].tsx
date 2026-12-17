@@ -324,28 +324,6 @@ export default function ClassroomScreen() {
     );
   }
 
-  if (Platform.OS === 'web') {
-    return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
-        <ShieldAlert color="#F59E0B" size={38} />
-        <Text className="mt-3 text-center text-lg font-extrabold text-white">
-          Use Android / iOS App for Two-Way LiveKit Class
-        </Text>
-        <Text className="mt-2 max-w-md text-center text-xs leading-5 text-slate-300">
-          Interactive two-way WebRTC LiveKit classes run natively inside the
-          TechStood Android/iOS mobile app. On Desktop Web, scheduled Stealth
-          YouTube Live classes play automatically with Live Chat and Live Polls.
-        </Text>
-        <Pressable
-          onPress={() => router.back()}
-          className="mt-5 rounded-xl bg-brand-crimson px-5 py-3"
-        >
-          <Text className="text-xs font-extrabold text-white">Go Back</Text>
-        </Pressable>
-      </SafeAreaView>
-    );
-  }
-
   if (!webrtcReady) {
     return (
       <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
@@ -483,6 +461,19 @@ const StealthYouTubeLiveClassroom: React.FC<StealthYouTubeLiveClassroomProps> = 
 
   const handleEndOrLeave = () => {
     if (isTeacher) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const endNow = window.confirm(
+          'End this Live Session for all students?\n\nClick OK to END the session now, or Cancel to leave without ending.',
+        );
+        if (endNow) {
+          void api
+            .post('/api/livekit/rooms/end', { sessionId: session.id })
+            .finally(() => router.back());
+          return;
+        }
+        router.back();
+        return;
+      }
       Alert.alert(
         'End Live Class?',
         'Choose whether to leave temporarily or mark this live session as ended.',
@@ -909,6 +900,18 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
 
   const handleEndOrLeave = async () => {
     if (isTeacher) {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        const endNow = window.confirm(
+          'End this Live Class for all students?\n\nClick OK to END the live room now, or Cancel to leave without ending.',
+        );
+        if (endNow) {
+          await api.post('/api/livekit/rooms/end', {
+            sessionId: session.id,
+          });
+        }
+        router.back();
+        return;
+      }
       Alert.alert(
         'End Live Class?',
         'Choose whether to leave temporarily or mark this live session as ended.',

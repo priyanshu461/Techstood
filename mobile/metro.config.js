@@ -7,7 +7,10 @@ const queryStringPath = path.resolve(
   __dirname,
   'node_modules/query-string/index.js',
 );
-const livekitMockPath = path.resolve(__dirname, 'lib/livekitMock.ts');
+const livekitWebAdapterPath = path.resolve(
+  __dirname,
+  'lib/livekitWebAdapter.tsx',
+);
 
 config.resolver = config.resolver || {};
 const defaultResolveRequest = config.resolver.resolveRequest;
@@ -22,15 +25,13 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
 
   if (
     platform === 'web' &&
-    (moduleName === 'livekit-client' ||
-      moduleName.startsWith('livekit-client/') ||
-      moduleName === '@livekit/react-native' ||
+    (moduleName === '@livekit/react-native' ||
       moduleName.startsWith('@livekit/react-native/') ||
       moduleName === '@livekit/react-native-webrtc' ||
       moduleName.startsWith('@livekit/react-native-webrtc/'))
   ) {
     return {
-      filePath: livekitMockPath,
+      filePath: livekitWebAdapterPath,
       type: 'sourceFile',
     };
   }

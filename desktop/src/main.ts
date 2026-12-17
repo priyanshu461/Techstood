@@ -272,6 +272,30 @@ if (!gotLock) {
       },
     );
 
+    // Grant Camera/Microphone/Display permissions strictly to trusted app://techstood origin
+    const allowedMediaPermissions = new Set([
+      'media',
+      'audioCapture',
+      'videoCapture',
+      'display-capture',
+      'fullscreen',
+    ]);
+    session.defaultSession.setPermissionCheckHandler(
+      (_webContents, permission, requestingOrigin) => {
+        if (!requestingOrigin.startsWith(APP_ORIGIN)) {
+          return false;
+        }
+        return allowedMediaPermissions.has(permission);
+      },
+    );
+    session.defaultSession.setPermissionRequestHandler(
+      (webContents, permission, callback) => {
+        const currentUrl = webContents.getURL();
+        const trustedOrigin = currentUrl.startsWith(APP_ORIGIN);
+        callback(trustedOrigin && allowedMediaPermissions.has(permission));
+      },
+    );
+
     const updaterControls = setupDesktopAutoUpdater(() => mainWindow);
 
     ipcMain.handle('desktop:get-app-info', () => ({
