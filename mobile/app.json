@@ -3,6 +3,15 @@
     "name": "TechStood Learning",
     "slug": "techstood-edtech",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/706b9070-5a87-4ce7-961c-8259d1df726c"
+    },
     "orientation": "default",
     "scheme": "techstood",
     "icon": "./assets/icon.png",
@@ -24,6 +33,7 @@
     },
     "android": {
       "package": "com.techstood.edtech",
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#D9232D"
@@ -35,6 +45,7 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.INTERNET"
       ]
     },

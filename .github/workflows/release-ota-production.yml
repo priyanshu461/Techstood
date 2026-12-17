@@ -1,0 +1,79 @@
+name: TechStood Production OTA Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_message:
+        description: 'User-visible OTA update description'
+        required: true
+        type: string
+      mandatory:
+        description: 'Mark OTA update as mandatory (adds [mandatory] tag)'
+        required: true
+        default: false
+        type: boolean
+      confirm_production:
+        description: 'Type PUBLISH_PRODUCTION_OTA to confirm release from main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ci_gate:
+    uses: ./.github/workflows/ci.yml
+
+  publish_production_ota:
+    name: Publish Production OTA Update
+    needs: ci_gate
+    runs-on: ubuntu-latest
+    environment: production
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production == 'PUBLISH_PRODUCTION_OTA'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Verify EXPO_TOKEN secret
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "ERROR: EXPO_TOKEN secret is missing."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Expo / EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Publish OTA update to production branch
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_API_URL: https://techstood.onrender.com
+          EXPO_PUBLIC_VERSION_CHECK_URL: https://techstood.onrender.com/app-version.json
+          EXPO_PUBLIC_APP_ENV: production
+        run: |
+          MSG="${{ inputs.release_message }}"
+          if [ "${{ inputs.mandatory }}" = "true" ]; then
+            MSG="[mandatory] $MSG"
+          fi
+          npx eas-cli update --branch production --message "$MSG" --non-interactive --json > ota-result.json
+          cat ota-result.json
+          rm -f ota-result.json
+

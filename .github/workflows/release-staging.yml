@@ -1,0 +1,79 @@
+name: TechStood Staging Release (OTA or APK)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release artifact type'
+        required: true
+        default: 'ota'
+        type: choice
+        options:
+          - ota
+          - apk
+      release_message:
+        description: 'Staging release notes / OTA message'
+        required: true
+        default: 'Staging update verification'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ci_gate:
+    uses: ./.github/workflows/ci.yml
+
+  publish_staging:
+    name: Publish to Staging (${{ inputs.release_type }})
+    needs: ci_gate
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/develop'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Verify EXPO_TOKEN secret is configured
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "ERROR: EXPO_TOKEN GitHub Actions secret is not set."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Expo CLI / EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Publish Staging OTA Update
+        if: inputs.release_type == 'ota'
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          EXPO_PUBLIC_API_URL: https://techstood.onrender.com
+          EXPO_PUBLIC_VERSION_CHECK_URL: https://techstood.onrender.com/app-version.json
+          EXPO_PUBLIC_APP_ENV: staging
+        run: |
+          npx eas-cli update --branch staging --message "${{ inputs.release_message }}" --non-interactive
+
+      - name: Build Staging Android APK on EAS
+        if: inputs.release_type == 'apk'
+        working-directory: mobile
+        run: |
+          npx eas-cli build --platform android --profile staging --non-interactive --wait
+

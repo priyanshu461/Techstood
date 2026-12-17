@@ -1,0 +1,158 @@
+name: TechStood Production Android APK Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_profile:
+        description: 'EAS Android build profile'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - production-aab
+      release_notes:
+        description: 'Release notes for app-version.json'
+        required: true
+        default: 'Production Android release'
+        type: string
+      create_draft_release:
+        description: 'Create a Draft GitHub Release (requires manual publish)'
+        required: true
+        default: true
+        type: boolean
+      confirm_production:
+        description: 'Type BUILD_PRODUCTION_ANDROID to confirm'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  ci_gate:
+    uses: ./.github/workflows/ci.yml
+
+  build_production_android:
+    name: Build Production Android Artifact
+    needs: ci_gate
+    runs-on: ubuntu-latest
+    environment: production
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production == 'BUILD_PRODUCTION_ANDROID'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Verify EXPO_TOKEN secret
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "ERROR: EXPO_TOKEN secret is missing."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Expo / EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Run EAS Android Build
+        id: eas_build
+        working-directory: mobile
+        run: |
+          npx eas-cli build \
+            --platform android \
+            --profile "${{ inputs.build_profile }}" \
+            --non-interactive \
+            --wait \
+            --json > build-output.json
+
+          node -e "
+            const fs = require('fs');
+            const parsed = JSON.parse(fs.readFileSync('build-output.json', 'utf8'));
+            const item = Array.isArray(parsed) ? parsed[0] : parsed;
+            const url = item?.artifacts?.buildUrl || item?.artifacts?.applicationArchiveUrl || '';
+            const ver = item?.appVersion || '1.0.0';
+            const code = item?.appBuildVersion || '1';
+            if (!url) throw new Error('Build completed without artifact URL');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'artifact_url=' + url + '\n');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'app_version=' + ver + '\n');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'build_code=' + code + '\n');
+          "
+
+      - name: Download artifact & compute SHA-256 checksum
+        id: checksum
+        working-directory: mobile
+        run: |
+          EXT="apk"
+          if [ "${{ inputs.build_profile }}" = "production-aab" ]; then
+            EXT="aab"
+          fi
+          FILE_NAME="techstood-v${{ steps.eas_build.outputs.app_version }}-b${{ steps.eas_build.outputs.build_code }}.${EXT}"
+          curl -fSL "${{ steps.eas_build.outputs.artifact_url }}" -o "$FILE_NAME"
+          SHA256=$(sha256sum "$FILE_NAME" | awk '{print $1}')
+          echo "file_name=$FILE_NAME" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "Computed SHA-256: $SHA256"
+
+          RELEASE_NOTES="${{ inputs.release_notes }}" \
+          APP_VER="${{ steps.eas_build.outputs.app_version }}" \
+          BUILD_CODE="${{ steps.eas_build.outputs.build_code }}" \
+          ARTIFACT_URL="${{ steps.eas_build.outputs.artifact_url }}" \
+          SHA256_VAL="$SHA256" \
+          node -e "
+            const fs = require('fs');
+            const manifest = {
+              packageId: 'com.techstood.edtech',
+              latestVersion: process.env.APP_VER,
+              latestBuildNumber: Number(process.env.BUILD_CODE),
+              minimumSupportedVersion: process.env.APP_VER,
+              minimumSupportedBuildNumber: 1,
+              updateRequired: false,
+              releaseNotes: process.env.RELEASE_NOTES,
+              apkDownloadUrl: process.env.ARTIFACT_URL,
+              sha256Checksum: process.env.SHA256_VAL
+            };
+            fs.writeFileSync('app-version-manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+          "
+
+      - name: Upload Release Package Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: techstood-android-release
+          path: |
+            mobile/${{ steps.checksum.outputs.file_name }}
+            mobile/app-version-manifest.json
+          retention-days: 30
+
+      - name: Create Draft GitHub Release (never auto-published)
+        if: inputs.create_draft_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          prerelease: false
+          tag_name: v${{ steps.eas_build.outputs.app_version }}-b${{ steps.eas_build.outputs.build_code }}
+          name: TechStood v${{ steps.eas_build.outputs.app_version }} (Build ${{ steps.eas_build.outputs.build_code }})
+          body: |
+            ## TechStood Android Release
+            - **Version:** v${{ steps.eas_build.outputs.app_version }} (Build ${{ steps.eas_build.outputs.build_code }})
+            - **SHA-256:** `${{ steps.checksum.outputs.sha256 }}`
+            - **Notes:** ${{ inputs.release_notes }}
+
+            > Review `app-version-manifest.json` and update `mobile/public/app-version.json` before publishing this draft release.
+          files: |
+            mobile/${{ steps.checksum.outputs.file_name }}
+            mobile/app-version-manifest.json

@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Linking,
   Platform,
@@ -14,6 +15,7 @@ import {
   Bell,
   Camera,
   CheckCircle2,
+  Download,
   Image as ImageIcon,
   Mic,
   MonitorDown,
@@ -22,6 +24,18 @@ import {
   Smartphone,
 } from 'lucide-react-native';
 import { ResponsiveShell } from '@/components/ResponsiveShell';
+import {
+  UpdatePromptModal,
+  type ActiveUpdatePrompt,
+} from '@/components/UpdatePromptModal';
+import {
+  checkNativeApkUpdate,
+  getInstalledAppVersion,
+} from '@/lib/apkUpdater';
+import {
+  checkAndFetchOtaUpdate,
+  getOtaDiagnostics,
+} from '@/lib/otaUpdates';
 import {
   checkAppPermissions,
   requestAllAppPermissions,
@@ -69,6 +83,83 @@ export default function SettingsScreen() {
     photos: 'prompt',
   });
   const [requesting, setRequesting] = useState(false);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateFeedback, setUpdateFeedback] = useState<string | null>(null);
+  const [manualPrompt, setManualPrompt] = useState<ActiveUpdatePrompt | null>(
+    null,
+  );
+
+  const installedVersion = getInstalledAppVersion();
+  const otaDiag = getOtaDiagnostics();
+
+  const handleManualUpdateCheck = async () => {
+    setCheckingUpdates(true);
+    setUpdateFeedback(null);
+    try {
+      const [apkResult, otaResult] = await Promise.all([
+        checkNativeApkUpdate(true),
+        checkAndFetchOtaUpdate('manual'),
+      ]);
+
+      if (apkResult.status === 'mandatory-update' && apkResult.remote) {
+        setManualPrompt({
+          kind: 'apk',
+          remote: apkResult.remote,
+          installedVersion: apkResult.installed.version,
+          installedBuild: apkResult.installed.buildNumber,
+          isMandatory: true,
+        });
+        return;
+      }
+
+      if (
+        otaResult.status === 'ready-to-reload' ||
+        otaResult.status === 'rollback-to-embedded'
+      ) {
+        setManualPrompt({
+          kind: 'ota',
+          updateId: otaResult.updateId,
+          description: otaResult.description,
+          isMandatory: Boolean(otaResult.isMandatory),
+          isRollback: otaResult.status === 'rollback-to-embedded',
+        });
+        return;
+      }
+
+      if (apkResult.status === 'optional-update' && apkResult.remote) {
+        setManualPrompt({
+          kind: 'apk',
+          remote: apkResult.remote,
+          installedVersion: apkResult.installed.version,
+          installedBuild: apkResult.installed.buildNumber,
+          isMandatory: false,
+        });
+        return;
+      }
+
+      if (otaResult.status === 'error' || apkResult.status === 'error') {
+        setUpdateFeedback(
+          otaResult.errorMessage ||
+            apkResult.errorMessage ||
+            'Unable to reach update servers. Check internet connection.',
+        );
+        return;
+      }
+
+      if (otaResult.status === 'unavailable-in-dev') {
+        setUpdateFeedback(
+          `Running v${installedVersion.version} (Build ${installedVersion.buildNumber}). OTA updates activate automatically in EAS preview/staging/production builds.`,
+        );
+        return;
+      }
+
+      setUpdateFeedback(
+        `You are on the latest version (v${installedVersion.version}, Build ${installedVersion.buildNumber}).`,
+      );
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
 
   const loadStatuses = useCallback(async () => {
     const current = await checkAppPermissions();
@@ -260,8 +351,58 @@ export default function SettingsScreen() {
               </Pressable>
             ) : null}
           </View>
+
+          {/* App Version, OTA Updates & Native APK Diagnostics */}
+          <View className="rounded-3xl border border-slate-200 bg-white p-5">
+            <View className="flex-row items-center gap-2">
+              <Download color="#D9232D" size={18} />
+              <Text className="text-base font-extrabold text-brand-ink">
+                App Version & Updates
+              </Text>
+            </View>
+            <View className="mt-3 gap-1.5 rounded-2xl border border-slate-100 bg-slate-50 p-3.5">
+              <Text className="text-xs font-extrabold text-brand-ink">
+                Version: v{installedVersion.version} (Build{' '}
+                {installedVersion.buildNumber})
+              </Text>
+              <Text className="text-[11px] text-slate-600">
+                Channel: {otaDiag.channel} • Runtime: {otaDiag.runtimeVersion}
+              </Text>
+              <Text className="text-[11px] text-slate-500">
+                Active Bundle: {otaDiag.updateId}
+                {otaDiag.isEmergencyLaunch ? ' (Safe Recovery Active)' : ''}
+              </Text>
+            </View>
+
+            {updateFeedback ? (
+              <View className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5">
+                <Text className="text-xs font-semibold text-slate-700">
+                  {updateFeedback}
+                </Text>
+              </View>
+            ) : null}
+
+            <Pressable
+              onPress={handleManualUpdateCheck}
+              disabled={checkingUpdates}
+              className="mt-4 flex-row items-center justify-center gap-2 rounded-2xl bg-brand-ink py-3"
+            >
+              {checkingUpdates ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <RefreshCw color="#FFFFFF" size={15} />
+              )}
+              <Text className="text-xs font-extrabold text-white">
+                {checkingUpdates ? 'Checking for Updates...' : 'Check for Updates'}
+              </Text>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
+      <UpdatePromptModal
+        prompt={manualPrompt}
+        onDismiss={() => setManualPrompt(null)}
+      />
     </ResponsiveShell>
   );
 }

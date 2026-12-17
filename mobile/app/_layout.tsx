@@ -1,6 +1,6 @@
 import '../global.css';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -8,10 +8,18 @@ import {
   initialWindowMetrics,
 } from 'react-native-safe-area-context';
 import { PermissionsPromptModal } from '@/components/PermissionsPromptModal';
+import {
+  UpdatePromptModal,
+  type ActiveUpdatePrompt,
+} from '@/components/UpdatePromptModal';
+import { checkNativeApkUpdate } from '@/lib/apkUpdater';
+import { checkAndFetchOtaUpdate } from '@/lib/otaUpdates';
 import { hasShownPermissionsPrompt } from '@/lib/permissions';
 import { initPwaSupport } from '@/lib/pwa';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
+
+const PERIODIC_CHECK_MS = 30 * 60 * 1000;
 
 export default function RootLayout() {
   const session = useAuthStore((s) => s.session);
@@ -25,9 +33,66 @@ export default function RootLayout() {
   );
 
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
+  const [activeUpdatePrompt, setActiveUpdatePrompt] =
+    useState<ActiveUpdatePrompt | null>(null);
+  const lastUpdateCheckAtRef = useRef<number>(0);
 
   const segments = useSegments();
   const router = useRouter();
+
+  const runBackgroundUpdateChecks = useCallback(
+    async (trigger: 'startup' | 'foreground') => {
+      const now = Date.now();
+      if (
+        trigger === 'foreground' &&
+        now - lastUpdateCheckAtRef.current < PERIODIC_CHECK_MS
+      ) {
+        return;
+      }
+      lastUpdateCheckAtRef.current = now;
+
+      const [apkResult, otaResult] = await Promise.all([
+        checkNativeApkUpdate(false),
+        checkAndFetchOtaUpdate(trigger),
+      ]);
+
+      if (apkResult.status === 'mandatory-update' && apkResult.remote) {
+        setActiveUpdatePrompt({
+          kind: 'apk',
+          remote: apkResult.remote,
+          installedVersion: apkResult.installed.version,
+          installedBuild: apkResult.installed.buildNumber,
+          isMandatory: true,
+        });
+        return;
+      }
+
+      if (
+        otaResult.status === 'ready-to-reload' ||
+        otaResult.status === 'rollback-to-embedded'
+      ) {
+        setActiveUpdatePrompt({
+          kind: 'ota',
+          updateId: otaResult.updateId,
+          description: otaResult.description,
+          isMandatory: Boolean(otaResult.isMandatory),
+          isRollback: otaResult.status === 'rollback-to-embedded',
+        });
+        return;
+      }
+
+      if (apkResult.status === 'optional-update' && apkResult.remote) {
+        setActiveUpdatePrompt({
+          kind: 'apk',
+          remote: apkResult.remote,
+          installedVersion: apkResult.installed.version,
+          installedBuild: apkResult.installed.buildNumber,
+          isMandatory: false,
+        });
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     initPwaSupport();
@@ -36,7 +101,22 @@ export default function RootLayout() {
         setShowPermissionsModal(true);
       }
     });
-  }, []);
+
+    const startupTimer = setTimeout(() => {
+      void runBackgroundUpdateChecks('startup');
+    }, 1500);
+
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void runBackgroundUpdateChecks('foreground');
+      }
+    });
+
+    return () => {
+      clearTimeout(startupTimer);
+      appStateSub.remove();
+    };
+  }, [runBackgroundUpdateChecks]);
 
   useEffect(() => {
     let active = true;
@@ -127,6 +207,10 @@ export default function RootLayout() {
       <PermissionsPromptModal
         visible={showPermissionsModal}
         onDismiss={() => setShowPermissionsModal(false)}
+      />
+      <UpdatePromptModal
+        prompt={showPermissionsModal ? null : activeUpdatePrompt}
+        onDismiss={() => setActiveUpdatePrompt(null)}
       />
     </SafeAreaProvider>
   );

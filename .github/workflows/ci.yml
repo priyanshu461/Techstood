@@ -1,0 +1,91 @@
+name: TechStood CI
+
+on:
+  push:
+    branches:
+      - develop
+      - staging
+      - main
+  pull_request:
+    branches:
+      - develop
+      - staging
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Typecheck, Tests & Expo Bundle Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Guard against tracked secret files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
+            echo "ERROR: Environment file committed to repository!"
+            exit 1
+          fi
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Backend TypeScript check & build
+        run: |
+          npm --workspace=backend run typecheck
+          npm --workspace=backend run build
+
+      - name: Mobile TypeScript check
+        run: npm --workspace=mobile run typecheck
+
+      - name: Run automated unit tests (if present)
+        run: npm --workspace=mobile test --if-present
+
+      - name: Validate Expo & EAS configuration
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          EXPO_PUBLIC_API_URL: https://techstood.onrender.com
+          EXPO_PUBLIC_VERSION_CHECK_URL: https://techstood.onrender.com/app-version.json
+        run: |
+          npx expo config --type public
+          node -e "
+            const fs = require('fs');
+            const app = JSON.parse(fs.readFileSync('app.json', 'utf8')).expo;
+            const eas = JSON.parse(fs.readFileSync('eas.json', 'utf8')).build;
+            if (!app.extra?.eas?.projectId) throw new Error('Missing extra.eas.projectId');
+            if (!app.updates?.url) throw new Error('Missing updates.url');
+            if (!app.runtimeVersion) throw new Error('Missing runtimeVersion');
+            for (const p of ['development', 'preview', 'staging', 'production', 'production-aab']) {
+              if (!eas[p]?.channel) throw new Error('Missing channel on profile: ' + p);
+            }
+            console.log('Expo & EAS config verified for', app.android.package);
+          "
+
+      - name: Validate Android Metro JS bundle compilation
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          EXPO_PUBLIC_API_URL: https://techstood.onrender.com
+          EXPO_PUBLIC_VERSION_CHECK_URL: https://techstood.onrender.com/app-version.json
+        run: |
+          npx expo export --platform android --output-dir .tmp-ci-android --clear
+          rm -rf .tmp-ci-android
+

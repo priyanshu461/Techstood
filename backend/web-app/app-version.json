@@ -1,0 +1,12 @@
+{
+  "packageId": "com.techstood.edtech",
+  "latestVersion": "1.0.0",
+  "latestBuildNumber": 1,
+  "minimumSupportedVersion": "1.0.0",
+  "minimumSupportedBuildNumber": 1,
+  "updateRequired": false,
+  "releaseNotes": "TechStood initial production release with live classes, offline PDFs, mock tests, and OTA updates.",
+  "apkDownloadUrl": "https://expo.dev/artifacts/eas/Z8v49Sn-08vyj7SieBVXC2ypI_T8DMVCTRLhRJU6lNY.apk",
+  "sha256Checksum": ""
+}
+

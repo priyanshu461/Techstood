@@ -23,7 +23,13 @@ ios/
 
 # Build / Logs
 backend/dist/
+*.apk
+*.aab
 *.log
+.tmp-*
+build-output.json
+ota-result.json
+app-version-manifest.json
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
