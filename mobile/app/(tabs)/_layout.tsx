@@ -1,6 +1,7 @@
 import React from 'react';
-import { useWindowDimensions } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import { Tabs } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BookOpen,
   FileText,
@@ -13,8 +14,13 @@ import { useAuthStore } from '@/store/useAuthStore';
 
 export default function TabsLayout() {
   const role = useAuthStore((s) => s.profile?.role ?? 'student');
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
+  const bottomInset = Math.max(
+    insets.bottom,
+    Platform.OS === 'android' ? 10 : 8,
+  );
 
   const homeTitle =
     role === 'admin' ? 'Admin' : role === 'teacher' ? 'Studio' : 'Home';
@@ -36,8 +42,8 @@ export default function TabsLayout() {
           : {
               backgroundColor: '#FFFFFF',
               borderTopColor: '#E2E8F0',
-              height: 62,
-              paddingBottom: 8,
+              height: 56 + bottomInset,
+              paddingBottom: bottomInset,
               paddingTop: 6,
             },
         tabBarLabelStyle: {

@@ -3,6 +3,10 @@ import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import {
+  SafeAreaProvider,
+  initialWindowMetrics,
+} from 'react-native-safe-area-context';
 import { PermissionsPromptModal } from '@/components/PermissionsPromptModal';
 import { hasShownPermissionsPrompt } from '@/lib/permissions';
 import { initPwaSupport } from '@/lib/pwa';
@@ -104,8 +108,8 @@ export default function RootLayout() {
   }
 
   return (
-    <>
-      <StatusBar style="dark" />
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <StatusBar style="dark" backgroundColor="#FFFFFF" />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="(tabs)" />
@@ -124,6 +128,6 @@ export default function RootLayout() {
         visible={showPermissionsModal}
         onDismiss={() => setShowPermissionsModal(false)}
       />
-    </>
+    </SafeAreaProvider>
   );
 }

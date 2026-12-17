@@ -2,13 +2,14 @@ import React, { useState } from 'react';
 import {
   Image,
   Modal,
+  Platform,
   Pressable,
-  SafeAreaView,
   Text,
   View,
   useWindowDimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, Menu } from 'lucide-react-native';
 import { useAuthStore } from '@/store/useAuthStore';
 import { SidebarDrawer } from '@/components/SidebarDrawer';
@@ -23,7 +24,7 @@ interface ResponsiveShellProps {
 /**
  * Provides a role-aware responsive application shell:
  * - Desktop / Wide Tablets (>= 900px): persistent left SidebarDrawer + clean desktop top bar
- * - Mobile (< 900px): compact header with Hamburger Drawer button + TechStood Logo + Notification Bell
+ * - Mobile (< 900px): safe-area-inset top app header with Hamburger Drawer button + TechStood Logo + Notification Bell
  */
 export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
   title,
@@ -32,13 +33,19 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
   children,
 }) => {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
   const unreadNotifications = useAuthStore((s) => s.unreadNotifications);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  const topPad = isDesktop
+    ? 0
+    : Math.max(insets.top, Platform.OS === 'android' ? 28 : 0);
+  const bottomPad = Math.max(insets.bottom, 0);
+
   return (
-    <SafeAreaView className="flex-1 bg-slate-50">
+    <View className="flex-1 bg-slate-50">
       <View className="flex-1 flex-row">
         {isDesktop ? (
           <View className="w-72 border-r border-slate-200 bg-white">
@@ -47,55 +54,69 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
         ) : null}
 
         <View className="flex-1">
-          {/* Top Navigation Bar */}
-          <View className="flex-row items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
-            <View className="flex-1 flex-row items-center gap-3">
-              {!isDesktop ? (
-                <Pressable
-                  onPress={() => setDrawerOpen(true)}
-                  className="h-10 w-10 items-center justify-center rounded-xl bg-slate-100"
-                >
-                  <Menu color="#0F172A" size={20} />
-                </Pressable>
-              ) : null}
+          {/* Top App Header Bar (always positioned safely below system status bar) */}
+          <View
+            style={{ paddingTop: topPad }}
+            className="border-b border-slate-200 bg-white shadow-sm"
+          >
+            <View className="h-14 flex-row items-center justify-between px-3.5">
+              <View className="flex-1 flex-row items-center gap-2.5 pr-2">
+                {!isDesktop ? (
+                  <Pressable
+                    onPress={() => setDrawerOpen(true)}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open navigation menu"
+                    className="h-10 w-10 items-center justify-center rounded-xl bg-slate-100 active:bg-slate-200"
+                  >
+                    <Menu color="#0F172A" size={20} />
+                  </Pressable>
+                ) : null}
 
-              {!isDesktop ? (
-                <Image
-                  source={require('@/assets/icon.png')}
-                  className="h-8 w-8 rounded-lg"
-                />
-              ) : null}
+                {!isDesktop ? (
+                  <Image
+                    source={require('@/assets/icon.png')}
+                    className="h-8 w-8 rounded-lg"
+                  />
+                ) : null}
 
-              <View className="flex-1">
-                <Text
-                  numberOfLines={1}
-                  className="text-base font-extrabold text-brand-ink"
-                >
-                  {title || 'TechStood'}
-                </Text>
-                {subtitle ? (
-                  <Text numberOfLines={1} className="text-[11px] text-slate-500">
-                    {subtitle}
+                <View className="flex-1">
+                  <Text
+                    numberOfLines={1}
+                    className="text-sm font-extrabold text-brand-ink sm:text-base"
+                  >
+                    {title || 'TechStood'}
                   </Text>
-                ) : null}
-              </View>
-            </View>
-
-            <View className="flex-row items-center gap-2">
-              {rightSlot}
-              <Pressable
-                onPress={() => router.push('/notifications')}
-                className="relative h-10 w-10 items-center justify-center rounded-xl bg-slate-100"
-              >
-                <Bell color="#0F172A" size={18} />
-                {unreadNotifications > 0 ? (
-                  <View className="absolute -right-1 -top-1 min-w-[18px] items-center rounded-full bg-brand-crimson px-1 py-0.5">
-                    <Text className="text-[9px] font-extrabold text-white">
-                      {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                  {subtitle ? (
+                    <Text
+                      numberOfLines={1}
+                      className="text-[11px] text-slate-500"
+                    >
+                      {subtitle}
                     </Text>
-                  </View>
-                ) : null}
-              </Pressable>
+                  ) : null}
+                </View>
+              </View>
+
+              <View className="flex-row items-center gap-2">
+                {rightSlot}
+                <Pressable
+                  onPress={() => router.push('/notifications')}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open notifications"
+                  className="relative h-10 w-10 items-center justify-center rounded-xl bg-slate-100 active:bg-slate-200"
+                >
+                  <Bell color="#0F172A" size={18} />
+                  {unreadNotifications > 0 ? (
+                    <View className="absolute -right-1 -top-1 min-w-[18px] items-center rounded-full bg-brand-crimson px-1 py-0.5">
+                      <Text className="text-[9px] font-extrabold text-white">
+                        {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                      </Text>
+                    </View>
+                  ) : null}
+                </Pressable>
+              </View>
             </View>
           </View>
 
@@ -108,17 +129,22 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
         <Modal
           visible={drawerOpen}
           transparent
+          statusBarTranslucent
           animationType="fade"
           onRequestClose={() => setDrawerOpen(false)}
         >
           <View className="flex-1 flex-row bg-slate-950/55">
-            <View className="h-full w-80 max-w-[84%] bg-white shadow-2xl">
-              <SafeAreaView className="flex-1">
-                <SidebarDrawer
-                  showCloseButton
-                  onClose={() => setDrawerOpen(false)}
-                />
-              </SafeAreaView>
+            <View
+              style={{
+                paddingTop: topPad,
+                paddingBottom: bottomPad,
+              }}
+              className="h-full w-80 max-w-[85%] bg-white shadow-2xl"
+            >
+              <SidebarDrawer
+                showCloseButton
+                onClose={() => setDrawerOpen(false)}
+              />
             </View>
             <Pressable
               onPress={() => setDrawerOpen(false)}
@@ -127,6 +153,6 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
           </View>
         </Modal>
       ) : null}
-    </SafeAreaView>
+    </View>
   );
 };

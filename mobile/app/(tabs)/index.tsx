@@ -981,15 +981,15 @@ export default function HomeScreen() {
   if (role === 'admin') {
     return (
       <ResponsiveShell
-        title="Admin Control Panel"
-        subtitle="Institute KPIs • Batches • Banners • Faculty • Site Settings"
+        title="Admin Panel"
+        subtitle="Batches • Banners • Faculty • Site"
         rightSlot={
           <Pressable
             onPress={openCreateBatchModal}
             className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3 py-2"
           >
             <PlusCircle color="#FFFFFF" size={14} />
-            <Text className="text-xs font-extrabold text-white">New Batch</Text>
+            <Text className="text-xs font-extrabold text-white">Batch</Text>
           </Pressable>
         }
       >
