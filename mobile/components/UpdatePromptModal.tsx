@@ -46,6 +46,7 @@ export type ActiveUpdatePrompt =
       releaseNotes?: string;
       downloaded: boolean;
       percent?: number;
+      errorMessage?: string;
       isMandatory?: boolean;
     };
 
@@ -246,10 +247,11 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </View>
           ) : null}
 
-          {errorMsg ? (
+          {errorMsg || (prompt.kind === 'desktop' ? prompt.errorMessage : null) ? (
             <View className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5">
               <Text className="text-xs font-semibold text-red-700">
-                {errorMsg}
+                {errorMsg ||
+                  (prompt.kind === 'desktop' ? prompt.errorMessage : '')}
               </Text>
             </View>
           ) : null}
@@ -262,7 +264,9 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
             </View>
           ) : null}
 
-          {(prompt.kind !== 'desktop' || prompt.downloaded) ? (
+          {prompt.kind !== 'desktop' ||
+          prompt.downloaded ||
+          Boolean(prompt.errorMessage || errorMsg) ? (
             <Pressable
               onPress={handlePrimaryAction}
               disabled={busy}
@@ -274,7 +278,8 @@ export const UpdatePromptModal: React.FC<UpdatePromptModalProps> = ({
                 <>
                   <RefreshCw color="#FFFFFF" size={16} />
                   <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
-                    {errorMsg
+                    {errorMsg ||
+                    (prompt.kind === 'desktop' && prompt.errorMessage)
                       ? 'Retry Update'
                       : prompt.kind === 'desktop'
                         ? 'Restart and Install'

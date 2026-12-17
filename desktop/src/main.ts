@@ -311,8 +311,12 @@ if (!gotLock) {
           .replace(/[^a-zA-Z0-9._-]/g, '_')
           .replace(/(\.pdf)?$/i, '.pdf');
 
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          throw new Error('Desktop window is unavailable.');
+        }
+
         const defaultPath = path.join(app.getPath('downloads'), safeFileName);
-        const dialogResult = await dialog.showSaveDialog(mainWindow!, {
+        const dialogResult = await dialog.showSaveDialog(mainWindow, {
           title: 'Save TechStood Study PDF',
           defaultPath,
           filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],

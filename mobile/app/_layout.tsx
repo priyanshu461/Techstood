@@ -37,6 +37,7 @@ export default function RootLayout() {
   const [activeUpdatePrompt, setActiveUpdatePrompt] =
     useState<ActiveUpdatePrompt | null>(null);
   const lastUpdateCheckAtRef = useRef<number>(0);
+  const dismissedDesktopVerRef = useRef<string | null>(null);
 
   const segments = useSegments();
   const router = useRouter();
@@ -116,19 +117,49 @@ export default function RootLayout() {
     const desktop = getDesktopBridge();
     const unsubscribeDesktop = desktop
       ? desktop.onUpdateStatus((evt) => {
-          if (
-            evt.status === 'available' ||
-            evt.status === 'downloading' ||
-            evt.status === 'downloaded'
-          ) {
+          const ver = evt.version || 'Latest';
+          if (dismissedDesktopVerRef.current === ver && evt.status !== 'downloaded') {
+            return;
+          }
+
+          if (evt.status === 'downloaded') {
+            if (dismissedDesktopVerRef.current === ver) return;
             setActiveUpdatePrompt({
               kind: 'desktop',
-              version: evt.version || 'Latest',
+              version: ver,
               releaseNotes: evt.releaseNotes,
-              downloaded: evt.status === 'downloaded',
-              percent: evt.percent,
+              downloaded: true,
+              percent: 100,
               isMandatory: false,
             });
+            return;
+          }
+
+          if (evt.status === 'downloading') {
+            setActiveUpdatePrompt((prev) =>
+              prev?.kind === 'desktop'
+                ? {
+                    ...prev,
+                    version: ver,
+                    percent: evt.percent,
+                    errorMessage: undefined,
+                  }
+                : prev,
+            );
+            return;
+          }
+
+          if (evt.status === 'error') {
+            setActiveUpdatePrompt((prev) =>
+              prev?.kind === 'desktop'
+                ? {
+                    ...prev,
+                    downloaded: false,
+                    errorMessage:
+                      evt.message || 'Desktop update download failed.',
+                  }
+                : prev,
+            );
           }
         })
       : undefined;
@@ -232,7 +263,12 @@ export default function RootLayout() {
       />
       <UpdatePromptModal
         prompt={showPermissionsModal ? null : activeUpdatePrompt}
-        onDismiss={() => setActiveUpdatePrompt(null)}
+        onDismiss={() => {
+          if (activeUpdatePrompt?.kind === 'desktop') {
+            dismissedDesktopVerRef.current = activeUpdatePrompt.version;
+          }
+          setActiveUpdatePrompt(null);
+        }}
       />
     </SafeAreaProvider>
   );

@@ -117,7 +117,8 @@ jobs:
         with:
           draft: true
           prerelease: false
-          tag_name: desktop-v${{ steps.hash.outputs.app_version }}
+          make_latest: 'true'
+          tag_name: v${{ steps.hash.outputs.app_version }}
           name: TechStood Windows Desktop v${{ steps.hash.outputs.app_version }}
           body: |
             ## TechStood Windows Desktop Release (v${{ steps.hash.outputs.app_version }})

@@ -144,6 +144,7 @@ jobs:
         with:
           draft: true
           prerelease: false
+          make_latest: 'false'
           tag_name: v${{ steps.eas_build.outputs.app_version }}-b${{ steps.eas_build.outputs.build_code }}
           name: TechStood v${{ steps.eas_build.outputs.app_version }} (Build ${{ steps.eas_build.outputs.build_code }})
           body: |
