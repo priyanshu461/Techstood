@@ -12,6 +12,10 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Bell, Menu } from 'lucide-react-native';
 import { useAuthStore } from '@/store/useAuthStore';
+import {
+  getBottomSafePadding,
+  getTopSafePadding,
+} from '@/components/ScreenSafeArea';
 import { SidebarDrawer } from '@/components/SidebarDrawer';
 
 interface ResponsiveShellProps {
@@ -39,10 +43,9 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
   const unreadNotifications = useAuthStore((s) => s.unreadNotifications);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const topPad = isDesktop
-    ? 0
-    : Math.max(insets.top, Platform.OS === 'android' ? 28 : 0);
-  const bottomPad = Math.max(insets.bottom, 0);
+  const topPad = isDesktop ? 0 : getTopSafePadding(insets.top);
+  const bottomPad = isDesktop ? 0 : getBottomSafePadding(insets.bottom, 0);
+  const showInlineMobileLogo = !isDesktop && (!rightSlot || width >= 430);
 
   return (
     <View className="flex-1 bg-slate-50">
@@ -68,40 +71,40 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
             style={{ paddingTop: topPad }}
             className="border-b border-slate-200 bg-white shadow-sm"
           >
-            <View className="h-14 flex-row items-center justify-between px-3.5">
-              <View className="flex-1 flex-row items-center gap-2.5 pr-2">
+            <View className="h-14 flex-row items-center justify-between px-3">
+              <View className="min-w-0 flex-1 flex-row items-center gap-2.5 pr-2">
                 {!isDesktop ? (
                   <Pressable
                     onPress={() => setDrawerOpen(true)}
                     hitSlop={10}
                     accessibilityRole="button"
                     accessibilityLabel="Open navigation menu"
-                    className="h-10 w-10 items-center justify-center rounded-xl bg-slate-100 active:bg-slate-200"
+                    className="h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 active:bg-slate-200"
                   >
-                    <Menu color="#0F172A" size={20} />
+                    <Menu color="#0F172A" size={19} />
                   </Pressable>
                 ) : null}
 
-                {!isDesktop ? (
+                {showInlineMobileLogo ? (
                   <Image
                     source={require('@/assets/icon.png')}
-                    style={{ width: 32, height: 32, borderRadius: 8 }}
+                    style={{ width: 30, height: 30, borderRadius: 8 }}
                     resizeMode="cover"
-                    className="h-8 w-8 rounded-lg"
+                    className="h-7 w-7 shrink-0 rounded-lg"
                   />
                 ) : null}
 
-                <View className="flex-1">
+                <View className="min-w-0 flex-1">
                   <Text
                     numberOfLines={1}
-                    className="text-sm font-extrabold text-brand-ink sm:text-base"
+                    className="text-[15px] font-extrabold text-brand-ink sm:text-base"
                   >
                     {title || 'TechStood'}
                   </Text>
                   {subtitle ? (
                     <Text
                       numberOfLines={1}
-                      className="text-[11px] text-slate-500"
+                      className="text-[11px] font-medium text-slate-500"
                     >
                       {subtitle}
                     </Text>
@@ -109,16 +112,16 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
                 </View>
               </View>
 
-              <View className="flex-row items-center gap-2">
+              <View className="shrink-0 flex-row items-center gap-1.5">
                 {rightSlot}
                 <Pressable
                   onPress={() => router.push('/notifications')}
                   hitSlop={10}
                   accessibilityRole="button"
                   accessibilityLabel="Open notifications"
-                  className="relative h-10 w-10 items-center justify-center rounded-xl bg-slate-100 active:bg-slate-200"
+                  className="relative h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 active:bg-slate-200"
                 >
-                  <Bell color="#0F172A" size={18} />
+                  <Bell color="#0F172A" size={17} />
                   {unreadNotifications > 0 ? (
                     <View className="absolute -right-1 -top-1 min-w-[18px] items-center rounded-full bg-brand-crimson px-1 py-0.5">
                       <Text className="text-[9px] font-extrabold text-white">

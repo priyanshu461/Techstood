@@ -986,7 +986,7 @@ export default function HomeScreen() {
         rightSlot={
           <Pressable
             onPress={openCreateBatchModal}
-            className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3 py-2"
+            className="h-9 flex-row items-center gap-1 rounded-xl bg-brand-crimson px-2.5 active:opacity-90"
           >
             <PlusCircle color="#FFFFFF" size={14} />
             <Text className="text-xs font-extrabold text-white">Batch</Text>
@@ -1068,24 +1068,24 @@ export default function HomeScreen() {
                   <>
                     {/* Executive KPI Grid */}
                     <View className="mb-5 flex-row flex-wrap gap-2.5">
-                      <View className="min-w-[140px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
-                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                      <View className="w-[48%] flex-1 basis-[47%] rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm sm:min-w-[140px]">
+                        <Text className="text-[10px] font-extrabold uppercase tracking-wide text-brand-muted">
                           Students
                         </Text>
                         <Text className="mt-1 text-xl font-extrabold text-brand-ink">
                           {adminMetrics.students}
                         </Text>
                       </View>
-                      <View className="min-w-[140px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
-                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                      <View className="w-[48%] flex-1 basis-[47%] rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm sm:min-w-[140px]">
+                        <Text className="text-[10px] font-extrabold uppercase tracking-wide text-brand-muted">
                           Teachers
                         </Text>
                         <Text className="mt-1 text-xl font-extrabold text-brand-ink">
                           {adminMetrics.teachers}
                         </Text>
                       </View>
-                      <View className="min-w-[140px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
-                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                      <View className="w-[48%] flex-1 basis-[47%] rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm sm:min-w-[140px]">
+                        <Text className="text-[10px] font-extrabold uppercase tracking-wide text-brand-muted">
                           Batches
                         </Text>
                         <Text className="mt-1 text-xl font-extrabold text-brand-crimson">
@@ -1093,16 +1093,16 @@ export default function HomeScreen() {
                           {adminMetrics.totalCourses}
                         </Text>
                       </View>
-                      <View className="min-w-[160px] flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
-                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                      <View className="w-[48%] flex-1 basis-[47%] rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm sm:min-w-[140px]">
+                        <Text className="text-[10px] font-extrabold uppercase tracking-wide text-brand-muted">
                           Enrollments
                         </Text>
                         <Text className="mt-1 text-xl font-extrabold text-brand-indigo">
                           {adminMetrics.enrollments}
                         </Text>
                       </View>
-                      <View className="min-w-[160px] flex-1 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5">
-                        <Text className="text-[10px] font-extrabold uppercase text-emerald-700">
+                      <View className="w-full flex-1 basis-full rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 shadow-sm sm:min-w-[160px] sm:basis-0">
+                        <Text className="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">
                           Total Revenue
                         </Text>
                         <Text className="mt-1 text-xl font-extrabold text-brand-success">
@@ -2091,7 +2091,7 @@ export default function HomeScreen() {
         rightSlot={
           <Pressable
             onPress={() => router.push('/studio')}
-            className="rounded-xl bg-brand-indigo px-3 py-2"
+            className="h-9 items-center justify-center rounded-xl bg-brand-indigo px-3 active:opacity-90"
           >
             <Text className="text-xs font-extrabold text-white">Studio</Text>
           </Pressable>
@@ -2111,6 +2111,7 @@ export default function HomeScreen() {
             />
           }
         >
+          <View className="mx-auto w-full max-w-6xl">
           {/* Teacher Live Metrics */}
           <View className="mb-4 flex-row gap-2.5">
             <View className="flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
@@ -2336,6 +2337,7 @@ export default function HomeScreen() {
               );
             })
           )}
+          </View>
         </ScrollView>
 
         {/* Teacher Attendance Modal */}

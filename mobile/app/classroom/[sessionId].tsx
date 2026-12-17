@@ -40,7 +40,7 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import { StealthYouTubePlayer } from '@/components/StealthYouTubePlayer';
 import { LivePollCard } from '@/components/classroom/LivePollCard';
 import {
@@ -271,18 +271,18 @@ export default function ClassroomScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-slate-950 p-6">
         <ActivityIndicator size="large" color="#D9232D" />
         <Text className="mt-3 text-sm font-bold text-white">
           Connecting to Secure Classroom...
         </Text>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   if (errorMsg || !tokenData || !session || !profile) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-slate-950 p-6">
         <ShieldAlert color="#F59E0B" size={36} />
         <Text className="mt-3 text-center text-lg font-extrabold text-white">
           Unable to Connect
@@ -304,7 +304,7 @@ export default function ClassroomScreen() {
             <Text className="text-xs font-extrabold text-white">Retry</Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -326,7 +326,7 @@ export default function ClassroomScreen() {
 
   if (!webrtcReady) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-slate-950 p-6">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-slate-950 p-6">
         <ShieldAlert color="#F59E0B" size={36} />
         <Text className="mt-3 text-center text-lg font-extrabold text-white">
           Native WebRTC Dev Client Required
@@ -341,7 +341,7 @@ export default function ClassroomScreen() {
         >
           <Text className="text-xs font-extrabold text-white">Go Back</Text>
         </Pressable>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -498,7 +498,7 @@ const StealthYouTubeLiveClassroom: React.FC<StealthYouTubeLiveClassroomProps> = 
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-slate-950" edges={['top']}>
+    <ScreenSafeArea className="flex-1 bg-slate-950" edges={['top', 'bottom']}>
       {/* Header */}
       <View className="flex-row items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-2.5">
         <View className="flex-1 flex-row items-center gap-2.5 pr-2">
@@ -657,7 +657,7 @@ const StealthYouTubeLiveClassroom: React.FC<StealthYouTubeLiveClassroomProps> = 
           />
         )}
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };
 
@@ -941,7 +941,7 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
   const isConnected = connectionState === ConnectionState.Connected;
 
   return (
-    <SafeAreaView className="flex-1 bg-slate-950" edges={['top']}>
+    <ScreenSafeArea className="flex-1 bg-slate-950" edges={['top', 'bottom']}>
       {/* Top Header Strip */}
       <View className="flex-row items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-2.5">
         <View className="flex-1 flex-row items-center gap-2.5 pr-2">
@@ -1245,6 +1245,6 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
           }
         />
       ) : null}
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 };

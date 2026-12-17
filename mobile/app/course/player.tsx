@@ -23,7 +23,7 @@ import {
   RotateCw,
   ShieldCheck,
 } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import { StealthYouTubePlayer } from '@/components/StealthYouTubePlayer';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
@@ -314,7 +314,7 @@ export default function CoursePlayerScreen() {
     : undefined;
 
   return (
-    <SafeAreaView className="flex-1 bg-slate-950" edges={['top']}>
+    <ScreenSafeArea className="flex-1 bg-slate-950" edges={['top', 'bottom']}>
       {/* Top Bar */}
       <View className="flex-row items-center justify-between border-b border-slate-800 bg-slate-950 px-3 py-2.5">
         <View className="flex-1 flex-row items-center gap-2.5 pr-2">
@@ -606,6 +606,6 @@ export default function CoursePlayerScreen() {
           </>
         ) : null}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }

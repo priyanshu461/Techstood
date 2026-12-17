@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import {
   ArrowLeft,
   Bell,
@@ -134,7 +134,10 @@ export default function NotificationsScreen() {
   const unreadCount = items.filter((i) => !i.is_read).length;
 
   return (
-    <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
+    <ScreenSafeArea
+      className="flex-1 bg-brand-paper"
+      edges={['top', 'bottom']}
+    >
       <View className="flex-row items-center justify-between border-b border-brand-border bg-white px-4 py-3.5">
         <View className="flex-row items-center gap-3">
           <Pressable
@@ -235,6 +238,6 @@ export default function NotificationsScreen() {
           })
         )}
       </ScrollView>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }

@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react-native';
+import { getBottomSafePadding } from '@/components/ScreenSafeArea';
 import { useAuthStore } from '@/store/useAuthStore';
 
 export default function TabsLayout() {
@@ -17,10 +18,7 @@ export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
-  const bottomInset = Math.max(
-    insets.bottom,
-    Platform.OS === 'android' ? 10 : 8,
-  );
+  const bottomInset = getBottomSafePadding(insets.bottom, 10);
 
   const homeTitle =
     role === 'admin' ? 'Admin' : role === 'teacher' ? 'Studio' : 'Home';

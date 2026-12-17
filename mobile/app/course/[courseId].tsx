@@ -13,7 +13,7 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import {
   ArrowLeft,
   Bell,
@@ -685,15 +685,15 @@ export default function CourseDetailScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-brand-paper">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-brand-paper">
         <ActivityIndicator size="large" color="#D9232D" />
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   if (!course) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-brand-paper p-6">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-brand-paper p-6">
         <Text className="text-lg font-extrabold text-brand-ink">
           Course Not Found
         </Text>
@@ -703,7 +703,7 @@ export default function CourseDetailScreen() {
         >
           <Text className="text-xs font-extrabold text-white">Go Back</Text>
         </Pressable>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -712,7 +712,7 @@ export default function CourseDetailScreen() {
     : Number(course.price);
 
   return (
-    <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
+    <ScreenSafeArea className="flex-1 bg-brand-paper" edges={['top', 'bottom']}>
       {/* Header */}
       <View className="flex-row items-center gap-3 border-b border-brand-border bg-white px-4 py-3">
         <Pressable
@@ -1785,6 +1785,6 @@ export default function CourseDetailScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }

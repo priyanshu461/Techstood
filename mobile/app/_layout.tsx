@@ -3,10 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import {
-  SafeAreaProvider,
-  initialWindowMetrics,
-} from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PermissionsPromptModal } from '@/components/PermissionsPromptModal';
 import {
   UpdatePromptModal,
@@ -241,7 +238,7 @@ export default function RootLayout() {
   }
 
   return (
-    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+    <SafeAreaProvider>
       <StatusBar style="dark" backgroundColor="#FFFFFF" />
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(auth)" />

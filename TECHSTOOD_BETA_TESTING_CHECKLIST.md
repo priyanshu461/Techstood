@@ -1,6 +1,6 @@
 # TechStood Controlled Beta Distribution & Testing Checklist
 
-> **Branch Policy:** Audit fixes and beta documentation live on `develop`. `main` (`3d9cbcb`) remains unchanged, and nothing has been pushed, merged, deployed, or released publicly.
+> **Branch Policy:** Fixes are validated on `develop`, promoted through `staging`, and released cleanly on `main`.
 
 ---
 
@@ -10,9 +10,9 @@
 | --- | --- |
 | **Installer File Path** | `d:\TechStood\desktop\release\TechStood-Setup-1.0.0-x64.exe` |
 | **Version / Architecture** | `1.0.0` / Windows `x64` NSIS Installer (`perMachine: false`, `oneClick: false`) |
-| **Exact File Size** | `88,640,718` bytes |
-| **SHA-256 Checksum** | `2CD87872676BE7A6CCD0E54378E5C68355578EA0BC070090ACA58F51BABDC323` |
-| **Paired Updater Metadata** | `d:\TechStood\desktop\release\latest.yml` (`sha512: isWqbkV1PDX0TDOsuICxQdZh//ugMMXERf+vaXYtfdZdAm6PLFPg9oxF3ksCaEKalSLE5MMfSD5UOG42DU6fvw==`) & `TechStood-Setup-1.0.0-x64.exe.blockmap` |
+| **Exact File Size** | `88,643,042` bytes |
+| **SHA-256 Checksum** | `5E224C0DA3375B1E53DB4F9C4C29A2FF302157F8EB7FCA6F5293310CE4992BBF` |
+| **Paired Updater Metadata** | `d:\TechStood\desktop\release\latest.yml` (`sha512: pbX2iy0RSQqQe6IHRtoPiBxPuOz/68sDjoo9dKfiUraSMWGSzXjpv+CMc7Ep2TsYwwr2RjGUOYSnkE7YkeMa1w==`) & `TechStood-Setup-1.0.0-x64.exe.blockmap` |
 
 Verify locally in PowerShell before distributing to beta testers:
 
@@ -20,7 +20,7 @@ Verify locally in PowerShell before distributing to beta testers:
 Get-FileHash "d:\TechStood\desktop\release\TechStood-Setup-1.0.0-x64.exe" -Algorithm SHA256
 ```
 
-Confirm the printed hash equals `2CD87872676BE7A6CCD0E54378E5C68355578EA0BC070090ACA58F51BABDC323`.
+Confirm the printed hash equals `5E224C0DA3375B1E53DB4F9C4C29A2FF302157F8EB7FCA6F5293310CE4992BBF`.
 
 ---
 
@@ -41,7 +41,7 @@ Confirm the printed hash equals `2CD87872676BE7A6CCD0E54378E5C68355578EA0BC07009
 ## 3. Windows Desktop Beta Testing Checklist
 
 ### A. Installation & First Launch
-- [ ] Copy `TechStood-Setup-1.0.0-x64.exe` to a clean Windows 10/11 PC and verify its SHA-256 matches `2CD87872676BE7A6CCD0E54378E5C68355578EA0BC070090ACA58F51BABDC323`.
+- [ ] Copy `TechStood-Setup-1.0.0-x64.exe` to a clean Windows 10/11 PC and verify its SHA-256 matches `5E224C0DA3375B1E53DB4F9C4C29A2FF302157F8EB7FCA6F5293310CE4992BBF`.
 - [ ] Double-click the installer. *(Expected for unsigned beta build: Windows Defender SmartScreen displays **"Windows protected your PC / Unknown publisher"** -> click **More info** -> **Run anyway**.)*
 - [ ] Walk through the NSIS wizard (confirm custom directory selection works and Desktop + Start Menu shortcuts are created with the TechStood icon).
 - [ ] Launch **TechStood** from the Desktop shortcut and confirm the main desktop window opens cleanly without showing a Chrome browser bar or PWA prompt.

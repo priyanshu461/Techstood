@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import {
   ArrowLeft,
   Award,
@@ -237,15 +237,15 @@ export default function MockTestExamScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-brand-paper">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-brand-paper">
         <ActivityIndicator size="large" color="#D9232D" />
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
   if (!test) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-brand-paper p-6">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-brand-paper p-6">
         <Text className="text-lg font-extrabold text-brand-ink">
           Mock Test Not Found
         </Text>
@@ -255,7 +255,7 @@ export default function MockTestExamScreen() {
         >
           <Text className="text-xs font-extrabold text-white">Go Back</Text>
         </Pressable>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -264,7 +264,7 @@ export default function MockTestExamScreen() {
   // --------------------------------------------------------------------------
   if (phase === 'instructions') {
     return (
-      <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
+      <ScreenSafeArea className="flex-1 bg-brand-paper" edges={['top', 'bottom']}>
         <View className="flex-row items-center gap-3 border-b border-brand-border bg-white px-4 py-3.5">
           <Pressable
             onPress={() => router.back()}
@@ -373,7 +373,7 @@ export default function MockTestExamScreen() {
             </Text>
           </Pressable>
         </ScrollView>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -386,7 +386,7 @@ export default function MockTestExamScreen() {
     const totalSecs = latestAttempt?.time_taken_seconds ?? timeTakenSeconds;
 
     return (
-      <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
+      <ScreenSafeArea className="flex-1 bg-brand-paper" edges={['top', 'bottom']}>
         <View className="flex-row items-center justify-between border-b border-brand-border bg-white px-4 py-3.5">
           <View className="flex-row items-center gap-3">
             <Pressable
@@ -587,7 +587,7 @@ export default function MockTestExamScreen() {
             );
           })}
         </ScrollView>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -599,7 +599,7 @@ export default function MockTestExamScreen() {
   const isMarked = currentQ ? markedReview.has(currentQ.id) : false;
 
   return (
-    <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
+    <ScreenSafeArea className="flex-1 bg-brand-paper" edges={['top', 'bottom']}>
       {/* Sticky Exam Top Bar */}
       <View className="flex-row items-center justify-between border-b border-brand-border bg-brand-indigo px-4 py-3">
         <View>
@@ -876,6 +876,6 @@ export default function MockTestExamScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }

@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import {
   ArrowLeft,
   CalendarCheck,
@@ -297,7 +297,7 @@ export default function TeacherStudioScreen() {
 
   if (!isAllowed) {
     return (
-      <SafeAreaView className="flex-1 items-center justify-center bg-brand-paper p-6">
+      <ScreenSafeArea className="flex-1 items-center justify-center bg-brand-paper p-6">
         <Text className="text-lg font-extrabold text-brand-ink">
           Faculty Access Required
         </Text>
@@ -310,7 +310,7 @@ export default function TeacherStudioScreen() {
         >
           <Text className="text-xs font-extrabold text-white">Go Back</Text>
         </Pressable>
-      </SafeAreaView>
+      </ScreenSafeArea>
     );
   }
 
@@ -750,7 +750,7 @@ export default function TeacherStudioScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-brand-paper" edges={['top']}>
+    <ScreenSafeArea className="flex-1 bg-brand-paper" edges={['top', 'bottom']}>
       {/* Top Bar */}
       <View className="flex-row items-center gap-3 border-b border-brand-border bg-white px-4 py-3.5">
         <Pressable
@@ -1639,6 +1639,6 @@ export default function TeacherStudioScreen() {
           </View>
         </View>
       </Modal>
-    </SafeAreaView>
+    </ScreenSafeArea>
   );
 }
