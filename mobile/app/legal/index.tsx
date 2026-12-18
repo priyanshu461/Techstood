@@ -1,7 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
-  Linking,
   Pressable,
   ScrollView,
   Text,
@@ -20,6 +19,7 @@ import {
 } from 'lucide-react-native';
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { supabase } from '@/lib/supabase';
+import { openSafeExternalUrl } from '@/lib/urlSafety';
 import type { AppSettings } from '@/types';
 
 const DEFAULT_PRIVACY =
@@ -61,8 +61,7 @@ export default function LegalAndConnectScreen() {
   );
 
   const openExternal = async (url: string | null | undefined) => {
-    if (!url) return;
-    await Linking.openURL(url);
+    await openSafeExternalUrl(url);
   };
 
   const socialChannels = [

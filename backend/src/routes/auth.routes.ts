@@ -31,6 +31,13 @@ authRouter.post(
         return;
       }
 
+      if (parsed.data.userId === req.user!.id && parsed.data.role !== 'admin') {
+        res.status(400).json({
+          error: 'You cannot demote your own active admin account.',
+        });
+        return;
+      }
+
       const { data, error } = await supabaseAdmin
         .from('profiles')
         .update({ role: parsed.data.role })

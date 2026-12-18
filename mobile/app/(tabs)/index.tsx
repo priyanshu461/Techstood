@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -19,6 +18,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import {
   AlertTriangle,
+  Award,
   BarChart3,
   Bell,
   BookOpen,
@@ -30,8 +30,10 @@ import {
   Gift,
   Globe,
   Image as ImageIcon,
+  Layers,
   Mail,
   MessageCircle,
+  Play,
   PlusCircle,
   Radio,
   Save,
@@ -53,13 +55,19 @@ import {
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { api } from '@/lib/api';
 import {
+  encodeCourseMetadataDescription,
+  extractCourseMetadata,
+  type CourseSubjectItem,
+} from '@/lib/courseSubjects';
+import {
   VALIDITY_PRESETS,
-  attachValidityTagFallback,
   extractValidityFromCourse,
   formatValidityLabel,
 } from '@/lib/courseValidity';
+import { extractTestMetadata, getTestCategoryMeta } from '@/lib/testConfig';
 import { uploadImageAssetToBucket } from '@/lib/storageUpload';
 import { supabase } from '@/lib/supabase';
+import { openSafeExternalUrl } from '@/lib/urlSafety';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
   AppSettings,
@@ -68,14 +76,33 @@ import type {
   CourseTeacher,
   HomeBanner,
   LiveSession,
+  MockTest,
   Profile,
+  RecordedLesson,
   SessionAttendance,
   UserRole,
 } from '@/types';
 
 type FilterChip = 'all' | 'free' | 'paid' | 'enrolled';
 type AdminUserFilter = 'all' | 'student' | 'teacher' | 'admin';
-type AdminTab = 'overview' | 'banners' | 'users' | 'coupons' | 'site';
+type AdminTab =
+  | 'overview'
+  | 'classes'
+  | 'banners'
+  | 'users'
+  | 'coupons'
+  | 'site';
+
+interface AdminHydratedSession extends LiveSession {
+  courseTitle?: string;
+  subjectName?: string;
+  assignedTeacherId?: string | null;
+  assignedTeacherName?: string;
+}
+
+interface AdminHydratedLesson extends RecordedLesson {
+  courseTitle?: string;
+}
 
 const USERS_PAGE_SIZE = 20;
 
@@ -136,6 +163,7 @@ export default function HomeScreen() {
     revenue: 0,
   });
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [togglingCourseId, setTogglingCourseId] = useState<string | null>(null);
 
   // Admin Create/Edit Batch Modal
@@ -148,7 +176,33 @@ export default function HomeScreen() {
   const [batchThumb, setBatchThumb] = useState('');
   const [assignedTeacherId, setAssignedTeacherId] = useState('');
   const [batchPublished, setBatchPublished] = useState(true);
+  const [batchSubjects, setBatchSubjects] = useState<CourseSubjectItem[]>([]);
+  const [newSubjectName, setNewSubjectName] = useState('');
+  const [newSubjectTopics, setNewSubjectTopics] = useState('');
+  const [newSubjectTeacherId, setNewSubjectTeacherId] = useState('');
   const [savingBatch, setSavingBatch] = useState(false);
+
+  // Admin Classes Management State
+  const [adminLiveClasses, setAdminLiveClasses] = useState<
+    AdminHydratedSession[]
+  >([]);
+  const [adminRecordedClasses, setAdminRecordedClasses] = useState<
+    AdminHydratedLesson[]
+  >([]);
+  const [loadingAdminClasses, setLoadingAdminClasses] = useState(false);
+  const [classCourseId, setClassCourseId] = useState('');
+  const [classTitle, setClassTitle] = useState('');
+  const [classSubject, setClassSubject] = useState('');
+  const [classTeacherId, setClassTeacherId] = useState('');
+  const [classProvider, setClassProvider] = useState<'livekit' | 'youtube'>(
+    'livekit',
+  );
+  const [classYoutubeId, setClassYoutubeId] = useState('');
+  const [savingAdminClass, setSavingAdminClass] = useState(false);
+  const [busyAdminClassId, setBusyAdminClassId] = useState<string | null>(null);
+
+  // Student Popular / Featured Tests
+  const [featuredTests, setFeaturedTests] = useState<MockTest[]>([]);
 
   // Admin Multi-Teacher Subject Faculty Modal
   const [facultyModalCourse, setFacultyModalCourse] = useState<Course | null>(
@@ -352,6 +406,22 @@ export default function HomeScreen() {
         setTeachersList(teachers);
         setCourses(courseList);
         setCoupons((couponsRes.data as Coupon[]) ?? []);
+        if (!classCourseId && courseList[0]?.id) {
+          setClassCourseId(courseList[0].id);
+        }
+        if (!classTeacherId && teachers[0]?.id) {
+          setClassTeacherId(teachers[0].id);
+        }
+        api
+          .get<{
+            liveSessions: AdminHydratedSession[];
+            recordedLessons: AdminHydratedLesson[];
+          }>('/api/admin/classes')
+          .then((res) => {
+            setAdminLiveClasses(res.liveSessions ?? []);
+            setAdminRecordedClasses(res.recordedLessons ?? []);
+          })
+          .catch(() => undefined);
         setAdminMetrics({
           students: studentCountRes.count ?? 0,
           teachers: teacherCountRes.count ?? 0,
@@ -440,6 +510,7 @@ export default function HomeScreen() {
         countsRes,
         bannersRes,
         settingsRes,
+        testsRes,
       ] = await Promise.all([
         supabase
           .from('courses')
@@ -479,12 +550,24 @@ export default function HomeScreen() {
           .select('*')
           .eq('id', 'default')
           .maybeSingle<AppSettings>(),
+        supabase
+          .from('mock_tests')
+          .select('*')
+          .eq('is_published', true)
+          .order('created_at', { ascending: false })
+          .limit(24),
       ]);
 
       setCourses((coursesRes.data as unknown as Course[]) ?? []);
       setLiveSessions((sessionsRes.data as unknown as LiveSession[]) ?? []);
       setHomeBanners((bannersRes.data as HomeBanner[]) ?? []);
       setAppSettings(settingsRes.data ?? null);
+      const publishedTests = (testsRes.data as MockTest[]) ?? [];
+      const prioritizedTests = [
+        ...publishedTests.filter((t) => extractTestMetadata(t).isFeatured),
+        ...publishedTests.filter((t) => !extractTestMetadata(t).isFeatured),
+      ];
+      setFeaturedTests(prioritizedTests.slice(0, 8));
       setEnrolledIds(
         new Set((enrollmentsRes.data ?? []).map((row) => row.course_id)),
       );
@@ -635,20 +718,72 @@ export default function HomeScreen() {
     setBatchThumb('');
     setAssignedTeacherId(teachersList[0]?.id ?? profile?.id ?? '');
     setBatchPublished(true);
+    setBatchSubjects([]);
+    setNewSubjectName('');
+    setNewSubjectTopics('');
+    setNewSubjectTeacherId(teachersList[0]?.id ?? '');
     setBatchModalOpen(true);
   };
 
   const openEditBatchModal = (course: Course) => {
-    const { validityDays, cleanDescription } = extractValidityFromCourse(course);
+    const meta = extractCourseMetadata(course);
     setEditingCourseId(course.id);
     setBatchTitle(course.title);
-    setBatchDesc(cleanDescription);
+    setBatchDesc(meta.cleanDescription);
     setBatchPrice(String(course.price));
-    setBatchValidityDays(String(validityDays));
+    setBatchValidityDays(String(meta.validityDays));
     setBatchThumb(course.thumbnail_url ?? '');
     setAssignedTeacherId(course.teacher_id);
     setBatchPublished(course.is_published);
+    setBatchSubjects(meta.subjects);
+    setNewSubjectName('');
+    setNewSubjectTopics('');
+    setNewSubjectTeacherId(teachersList[0]?.id ?? '');
     setBatchModalOpen(true);
+  };
+
+  const handleAddSubjectToBatchDraft = () => {
+    const name = newSubjectName.trim();
+    if (!name) {
+      Alert.alert('Subject Required', 'Enter a subject name (e.g. Polity, Physics, Maths).');
+      return;
+    }
+    const topics = Array.from(
+      new Set(
+        newSubjectTopics
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+      ),
+    );
+    const chosenTeacher = teachersList.find((t) => t.id === newSubjectTeacherId);
+    setBatchSubjects((prev) => {
+      const existingIdx = prev.findIndex(
+        (s) => s.name.toLowerCase() === name.toLowerCase(),
+      );
+      const existingItem = existingIdx >= 0 ? prev[existingIdx] : undefined;
+      const nextItem: CourseSubjectItem = {
+        id:
+          existingItem?.id ||
+          `sub-${Date.now()}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        name,
+        topics: existingItem
+          ? Array.from(new Set([...existingItem.topics, ...topics]))
+          : topics,
+        teacherId: chosenTeacher?.id ?? existingItem?.teacherId ?? null,
+        teacherName:
+          chosenTeacher?.full_name ??
+          chosenTeacher?.email ??
+          existingItem?.teacherName ??
+          null,
+      };
+      if (existingIdx >= 0) {
+        return prev.map((s, idx) => (idx === existingIdx ? nextItem : s));
+      }
+      return [...prev, nextItem];
+    });
+    setNewSubjectName('');
+    setNewSubjectTopics('');
   };
 
   const handleAdminSaveBatch = async () => {
@@ -677,17 +812,31 @@ export default function HomeScreen() {
       return;
     }
 
+    const existingCourse = editingCourseId
+      ? courses.find((c) => c.id === editingCourseId)
+      : undefined;
+    const existingClassAssignments = existingCourse
+      ? extractCourseMetadata(existingCourse).classAssignments
+      : {};
+
     const cleanDesc = extractValidityFromCourse({
       description: batchDesc.trim(),
     }).cleanDescription;
+    const encodedDesc = encodeCourseMetadataDescription({
+      cleanDescription: cleanDesc,
+      validityDays: parsedValidity,
+      subjects: batchSubjects,
+      classAssignments: existingClassAssignments,
+    });
 
     setSavingBatch(true);
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         title: batchTitle.trim(),
-        description: cleanDesc || null,
+        description: encodedDesc || null,
         price: numericPrice,
         validity_days: parsedValidity,
+        subjects_json: batchSubjects,
         thumbnail_url: batchThumb.trim() || null,
         teacher_id: assignedTeacherId,
         is_published: batchPublished,
@@ -699,24 +848,31 @@ export default function HomeScreen() {
               .from('courses')
               .update(data)
               .eq('id', editingCourseId)
-          : await supabase.from('courses').insert(data);
+              .select('id')
+              .single<{ id: string }>()
+          : await supabase
+              .from('courses')
+              .insert(data)
+              .select('id')
+              .single<{ id: string }>();
 
-      let { error } = await runWrite(payload);
+      let { data: savedRow, error } = await runWrite(payload);
 
-      // Graceful fallback if courses.validity_days column hasn't been migrated yet
+      // Graceful fallback if validity_days / subjects_json columns aren't migrated yet
       if (
         error?.message?.includes('validity_days') ||
+        error?.message?.includes('subjects_json') ||
         error?.message?.includes('schema cache')
       ) {
         const fallbackPayload = {
           title: batchTitle.trim(),
-          description: attachValidityTagFallback(cleanDesc, parsedValidity),
+          description: encodedDesc,
           price: numericPrice,
           thumbnail_url: batchThumb.trim() || null,
           teacher_id: assignedTeacherId,
           is_published: batchPublished,
         };
-        ({ error } = await runWrite(fallbackPayload));
+        ({ data: savedRow, error } = await runWrite(fallbackPayload));
       }
 
       if (error) {
@@ -725,6 +881,22 @@ export default function HomeScreen() {
           error.message,
         );
         return;
+      }
+
+      const savedCourseId = editingCourseId ?? savedRow?.id;
+      if (savedCourseId) {
+        for (const sub of batchSubjects) {
+          if (sub.teacherId && sub.teacherId !== assignedTeacherId) {
+            await supabase.from('course_teachers').upsert(
+              {
+                course_id: savedCourseId,
+                teacher_id: sub.teacherId,
+                subject_name: sub.name,
+              },
+              { onConflict: 'course_id,teacher_id' },
+            );
+          }
+        }
       }
 
       setBatchModalOpen(false);
@@ -769,7 +941,39 @@ export default function HomeScreen() {
         return;
       }
 
+      // Keep course subjects_json / description synced when Admin assigns a subject co-teacher
+      const courseMeta = extractCourseMetadata(facultyModalCourse);
+      const subjectLabel = facultySubject.trim();
+      const matchedTeacher = teachersList.find((t) => t.id === facultyTeacherId);
+      const existingSubIdx = courseMeta.subjects.findIndex(
+        (s) => s.name.toLowerCase() === subjectLabel.toLowerCase(),
+      );
+      const nextSubjects = [...courseMeta.subjects];
+      const existingSub =
+        existingSubIdx >= 0 ? courseMeta.subjects[existingSubIdx] : undefined;
+      if (existingSub && existingSubIdx >= 0) {
+        nextSubjects[existingSubIdx] = {
+          ...existingSub,
+          teacherId: facultyTeacherId,
+          teacherName: matchedTeacher?.full_name ?? matchedTeacher?.email ?? null,
+        };
+      } else {
+        nextSubjects.push({
+          id: `sub-${Date.now()}-${subjectLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+          name: subjectLabel,
+          topics: [],
+          teacherId: facultyTeacherId,
+          teacherName: matchedTeacher?.full_name ?? matchedTeacher?.email ?? null,
+        });
+      }
+      await api
+        .put(`/api/admin/courses/${facultyModalCourse.id}/subjects`, {
+          subjects: nextSubjects,
+        })
+        .catch(() => undefined);
+
       await openFacultyModal(facultyModalCourse);
+      await loadDashboardData();
     } finally {
       setSavingFaculty(false);
     }
@@ -838,22 +1042,230 @@ export default function HomeScreen() {
     nextRole: UserRole,
   ) => {
     if (targetUser.role === nextRole) return;
+    if (targetUser.id === profile?.id && nextRole !== 'admin') {
+      Alert.alert(
+        'Protected Account',
+        'You cannot demote your own currently signed-in admin account.',
+      );
+      return;
+    }
     setUpdatingUserId(targetUser.id);
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .update({ role: nextRole })
-        .eq('id', targetUser.id);
-
-      if (error) {
-        Alert.alert('Role Update Error', error.message);
-        return;
-      }
-
+      await api.post('/api/auth/admin/set-role', {
+        userId: targetUser.id,
+        role: nextRole,
+      });
       await loadDashboardData();
+    } catch (err) {
+      Alert.alert(
+        'Role Update Error',
+        err instanceof Error ? err.message : 'Unable to update user role.',
+      );
     } finally {
       setUpdatingUserId(null);
     }
+  };
+
+  const handleAdminRemoveUser = (targetUser: Profile) => {
+    if (targetUser.id === profile?.id) {
+      Alert.alert(
+        'Protected Account',
+        'You cannot delete your own active admin account.',
+      );
+      return;
+    }
+    const runDelete = async () => {
+      setDeletingUserId(targetUser.id);
+      try {
+        await api.delete(`/api/admin/users/${targetUser.id}`);
+        await loadDashboardData();
+        Alert.alert(
+          'User Removed',
+          `${targetUser.full_name || targetUser.email} was removed safely.`,
+        );
+      } catch (err) {
+        Alert.alert(
+          'Remove User Failed',
+          err instanceof Error ? err.message : 'Unable to remove user.',
+        );
+      } finally {
+        setDeletingUserId(null);
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (
+        typeof window !== 'undefined' &&
+        !window.confirm(
+          `Remove ${targetUser.full_name || targetUser.email} (${targetUser.role})? Any batches owned by them will transfer to you.`,
+        )
+      ) {
+        return;
+      }
+      void runDelete();
+      return;
+    }
+
+    Alert.alert(
+      'Remove User?',
+      `Remove ${targetUser.full_name || targetUser.email} (${targetUser.role})? Any batches they own will safely transfer to your admin account.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: () => void runDelete() },
+      ],
+    );
+  };
+
+  const refreshAdminClasses = useCallback(async () => {
+    setLoadingAdminClasses(true);
+    try {
+      const res = await api.get<{
+        liveSessions: AdminHydratedSession[];
+        recordedLessons: AdminHydratedLesson[];
+      }>('/api/admin/classes');
+      setAdminLiveClasses(res.liveSessions ?? []);
+      setAdminRecordedClasses(res.recordedLessons ?? []);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingAdminClasses(false);
+    }
+  }, []);
+
+  const handleCreateAdminLiveClass = async () => {
+    const targetCourseId = classCourseId || courses[0]?.id;
+    if (!targetCourseId || !classTitle.trim()) {
+      Alert.alert(
+        'Missing Class Info',
+        'Select a batch and enter a class title.',
+      );
+      return;
+    }
+    setSavingAdminClass(true);
+    try {
+      await api.post('/api/admin/classes/live', {
+        courseId: targetCourseId,
+        title: classTitle.trim(),
+        subjectName: classSubject.trim() || 'General',
+        assignedTeacherId: classTeacherId || teachersList[0]?.id || profile?.id || null,
+        streamProvider: classProvider,
+        youtubeVideoId: classProvider === 'youtube' ? classYoutubeId.trim() : null,
+        status: 'scheduled',
+      });
+      setClassTitle('');
+      setClassYoutubeId('');
+      await refreshAdminClasses();
+      Alert.alert(
+        'Class Assigned',
+        'Live class scheduled and assigned to the selected subject teacher.',
+      );
+    } catch (err) {
+      Alert.alert(
+        'Create Class Error',
+        err instanceof Error ? err.message : 'Unable to create live class.',
+      );
+    } finally {
+      setSavingAdminClass(false);
+    }
+  };
+
+  const handleReassignAdminClassTeacher = async (
+    sessionId: string,
+    newTeacherId: string,
+  ) => {
+    setBusyAdminClassId(sessionId);
+    try {
+      await api.patch(`/api/admin/classes/live/${sessionId}`, {
+        assignedTeacherId: newTeacherId,
+      });
+      await refreshAdminClasses();
+    } catch (err) {
+      Alert.alert(
+        'Reassign Failed',
+        err instanceof Error ? err.message : 'Unable to reassign class.',
+      );
+    } finally {
+      setBusyAdminClassId(null);
+    }
+  };
+
+  const handleEndAdminLiveClass = async (sessionId: string) => {
+    setBusyAdminClassId(sessionId);
+    try {
+      await api.patch(`/api/admin/classes/live/${sessionId}`, {
+        status: 'ended',
+      });
+      await refreshAdminClasses();
+    } catch (err) {
+      Alert.alert(
+        'End Class Error',
+        err instanceof Error ? err.message : 'Unable to end live class.',
+      );
+    } finally {
+      setBusyAdminClassId(null);
+    }
+  };
+
+  const handleDeleteAdminLiveClass = (session: AdminHydratedSession) => {
+    const runDelete = async () => {
+      setBusyAdminClassId(session.id);
+      try {
+        await api.delete(`/api/admin/classes/live/${session.id}`);
+        await refreshAdminClasses();
+      } catch (err) {
+        Alert.alert(
+          'Delete Failed',
+          err instanceof Error ? err.message : 'Unable to delete class.',
+        );
+      } finally {
+        setBusyAdminClassId(null);
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (
+        typeof window !== 'undefined' &&
+        !window.confirm(`Remove live class "${session.title}"?`)
+      ) {
+        return;
+      }
+      void runDelete();
+      return;
+    }
+    Alert.alert('Remove Class?', `Delete "${session.title}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void runDelete() },
+    ]);
+  };
+
+  const handleDeleteAdminRecordedClass = (lesson: AdminHydratedLesson) => {
+    const runDelete = async () => {
+      setBusyAdminClassId(lesson.id);
+      try {
+        await api.delete(`/api/admin/classes/recorded/${lesson.id}`);
+        await refreshAdminClasses();
+      } catch (err) {
+        Alert.alert(
+          'Delete Failed',
+          err instanceof Error ? err.message : 'Unable to remove lecture.',
+        );
+      } finally {
+        setBusyAdminClassId(null);
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (
+        typeof window !== 'undefined' &&
+        !window.confirm(`Remove recorded lecture "${lesson.title}"?`)
+      ) {
+        return;
+      }
+      void runDelete();
+      return;
+    }
+    Alert.alert('Remove Lecture?', `Delete "${lesson.title}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void runDelete() },
+    ]);
   };
 
   const handleTogglePublish = async (course: Course) => {
@@ -1035,6 +1447,7 @@ export default function HomeScreen() {
             {(
               [
                 ['overview', 'Overview & Batches'],
+                ['classes', `Classes (${adminLiveClasses.length})`],
                 ['banners', `Banners (${homeBanners.length})`],
                 ['users', 'Users & Roles'],
                 ['coupons', `Coupons (${coupons.length})`],
@@ -1043,7 +1456,12 @@ export default function HomeScreen() {
             ).map(([id, label]) => (
               <Pressable
                 key={id}
-                onPress={() => setAdminTab(id)}
+                onPress={() => {
+                  setAdminTab(id);
+                  if (id === 'classes') {
+                    void refreshAdminClasses();
+                  }
+                }}
                 className={`rounded-full px-3.5 py-1.5 ${
                   adminTab === id
                     ? 'bg-brand-crimson'
@@ -1251,6 +1669,402 @@ export default function HomeScreen() {
                       </View>
                     )}
                   </>
+                ) : null}
+
+                {adminTab === 'classes' ? (
+                  <View className="gap-4">
+                    {/* Schedule / Assign Subject Class */}
+                    <View className="rounded-3xl border border-brand-border bg-white p-5">
+                      <View className="flex-row items-center gap-2">
+                        <Radio color="#D9232D" size={18} />
+                        <Text className="text-base font-extrabold text-brand-ink">
+                          Assign & Schedule Live Class
+                        </Text>
+                      </View>
+                      <Text className="mt-1 text-xs text-brand-muted">
+                        Pick batch, subject, and faculty member. Teachers immediately see assigned classes in their Studio.
+                      </Text>
+
+                      <Text className="mb-1.5 mt-3 text-[11px] font-bold uppercase text-brand-muted">
+                        1. Select Batch
+                      </Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 8 }}
+                      >
+                        {courses.map((c) => {
+                          const selected = (classCourseId || courses[0]?.id) === c.id;
+                          return (
+                            <Pressable
+                              key={c.id}
+                              onPress={() => {
+                                setClassCourseId(c.id);
+                                const subs = extractCourseMetadata(c).subjects;
+                                if (subs[0]) {
+                                  setClassSubject(subs[0].name);
+                                  if (subs[0].teacherId) {
+                                    setClassTeacherId(subs[0].teacherId);
+                                  }
+                                }
+                              }}
+                              className={`rounded-xl border px-3 py-2 ${
+                                selected
+                                  ? 'border-brand-crimson bg-red-50'
+                                  : 'border-brand-border bg-slate-50'
+                              }`}
+                            >
+                              <Text
+                                className={`text-xs font-extrabold ${
+                                  selected ? 'text-brand-crimson' : 'text-brand-ink'
+                                }`}
+                              >
+                                {c.title}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+
+                      {(() => {
+                        const chosenCourse = courses.find(
+                          (c) => c.id === (classCourseId || courses[0]?.id),
+                        );
+                        const subs = chosenCourse
+                          ? extractCourseMetadata(chosenCourse).subjects
+                          : [];
+                        return (
+                          <View className="mt-3">
+                            <Text className="mb-1 text-[11px] font-bold uppercase text-brand-muted">
+                              2. Subject Name {subs.length > 0 ? '(Tap batch subject or type)' : ''}
+                            </Text>
+                            {subs.length > 0 ? (
+                              <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                className="mb-2"
+                                contentContainerStyle={{ gap: 6 }}
+                              >
+                                {subs.map((sub) => (
+                                  <Pressable
+                                    key={sub.id}
+                                    onPress={() => {
+                                      setClassSubject(sub.name);
+                                      if (sub.teacherId) {
+                                        setClassTeacherId(sub.teacherId);
+                                      }
+                                    }}
+                                    className={`rounded-full border px-3 py-1 ${
+                                      classSubject.toLowerCase() === sub.name.toLowerCase()
+                                        ? 'border-brand-indigo bg-brand-indigo'
+                                        : 'border-slate-200 bg-slate-50'
+                                    }`}
+                                  >
+                                    <Text
+                                      className={`text-[11px] font-extrabold ${
+                                        classSubject.toLowerCase() === sub.name.toLowerCase()
+                                          ? 'text-white'
+                                          : 'text-slate-700'
+                                      }`}
+                                    >
+                                      {sub.name}
+                                    </Text>
+                                  </Pressable>
+                                ))}
+                              </ScrollView>
+                            ) : null}
+                            <TextInput
+                              value={classSubject}
+                              onChangeText={setClassSubject}
+                              placeholder="Subject (e.g. Polity, Quantitative Aptitude)"
+                              placeholderTextColor="#94A3B8"
+                              className="rounded-xl border border-brand-border bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-brand-ink"
+                            />
+                          </View>
+                        );
+                      })()}
+
+                      <Text className="mb-1.5 mt-3 text-[11px] font-bold uppercase text-brand-muted">
+                        3. Assign Teacher
+                      </Text>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 8 }}
+                      >
+                        {teachersList.map((t) => {
+                          const selected = classTeacherId === t.id;
+                          return (
+                            <Pressable
+                              key={t.id}
+                              onPress={() => setClassTeacherId(t.id)}
+                              className={`rounded-xl border px-3 py-2 ${
+                                selected
+                                  ? 'border-brand-crimson bg-red-50'
+                                  : 'border-brand-border bg-slate-50'
+                              }`}
+                            >
+                              <Text
+                                className={`text-xs font-extrabold ${
+                                  selected ? 'text-brand-crimson' : 'text-brand-ink'
+                                }`}
+                              >
+                                {t.full_name || t.email}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                        {profile ? (
+                          <Pressable
+                            onPress={() => setClassTeacherId(profile.id)}
+                            className={`rounded-xl border px-3 py-2 ${
+                              classTeacherId === profile.id
+                                ? 'border-brand-crimson bg-red-50'
+                                : 'border-brand-border bg-slate-50'
+                            }`}
+                          >
+                            <Text className="text-xs font-extrabold text-brand-ink">
+                              {profile.full_name || 'Admin'} (Self)
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </ScrollView>
+
+                      <Text className="mb-1 mt-3 text-[11px] font-bold uppercase text-brand-muted">
+                        4. Class Title
+                      </Text>
+                      <TextInput
+                        value={classTitle}
+                        onChangeText={setClassTitle}
+                        placeholder="e.g. L-04: Fundamental Rights & Writs"
+                        placeholderTextColor="#94A3B8"
+                        className="rounded-xl border border-brand-border bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-brand-ink"
+                      />
+
+                      <View className="mt-3 flex-row gap-2">
+                        {(
+                          [
+                            ['livekit', 'TechStood Studio (LiveKit)'],
+                            ['youtube', 'Stealth YouTube Live'],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <Pressable
+                            key={id}
+                            onPress={() => setClassProvider(id)}
+                            className={`flex-1 items-center rounded-xl border py-2 ${
+                              classProvider === id
+                                ? 'border-brand-indigo bg-indigo-50'
+                                : 'border-brand-border bg-slate-50'
+                            }`}
+                          >
+                            <Text
+                              className={`text-[11px] font-extrabold ${
+                                classProvider === id
+                                  ? 'text-brand-indigo'
+                                  : 'text-brand-ink'
+                              }`}
+                            >
+                              {label}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+
+                      {classProvider === 'youtube' ? (
+                        <TextInput
+                          value={classYoutubeId}
+                          onChangeText={setClassYoutubeId}
+                          placeholder="YouTube Unlisted Live URL or Video ID"
+                          placeholderTextColor="#94A3B8"
+                          autoCapitalize="none"
+                          className="mt-2.5 rounded-xl border border-brand-border bg-slate-50 px-3.5 py-2.5 text-xs text-brand-ink"
+                        />
+                      ) : null}
+
+                      <Pressable
+                        disabled={savingAdminClass}
+                        onPress={handleCreateAdminLiveClass}
+                        className="mt-4 items-center rounded-2xl bg-brand-crimson py-3.5"
+                      >
+                        {savingAdminClass ? (
+                          <ActivityIndicator color="#FFFFFF" />
+                        ) : (
+                          <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
+                            + Assign & Schedule Class
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+
+                    {/* Manage Active & Scheduled Live Classes */}
+                    <View className="rounded-3xl border border-brand-border bg-white p-5">
+                      <View className="mb-3 flex-row items-center justify-between">
+                        <Text className="text-base font-extrabold text-brand-ink">
+                          All Faculty Live Classes ({adminLiveClasses.length})
+                        </Text>
+                        {loadingAdminClasses ? (
+                          <ActivityIndicator size="small" color="#D9232D" />
+                        ) : null}
+                      </View>
+
+                      {adminLiveClasses.length === 0 ? (
+                        <Text className="text-xs text-brand-muted">
+                          No live classes found yet.
+                        </Text>
+                      ) : (
+                        adminLiveClasses.map((cls) => {
+                          const busy = busyAdminClassId === cls.id;
+                          return (
+                            <View
+                              key={cls.id}
+                              className="mb-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5"
+                            >
+                              <View className="flex-row items-start justify-between">
+                                <View className="flex-1 pr-2">
+                                  <View className="flex-row flex-wrap items-center gap-1.5">
+                                    <View
+                                      className={`rounded-full px-2 py-0.5 ${
+                                        cls.status === 'live'
+                                          ? 'bg-brand-crimson'
+                                          : cls.status === 'scheduled'
+                                            ? 'bg-amber-100'
+                                            : 'bg-slate-200'
+                                      }`}
+                                    >
+                                      <Text
+                                        className={`text-[9px] font-extrabold uppercase ${
+                                          cls.status === 'live'
+                                            ? 'text-white'
+                                            : 'text-slate-800'
+                                        }`}
+                                      >
+                                        {cls.status}
+                                      </Text>
+                                    </View>
+                                    <View className="rounded-full bg-indigo-100 px-2 py-0.5">
+                                      <Text className="text-[9px] font-extrabold uppercase text-brand-indigo">
+                                        {cls.subjectName || 'General'}
+                                      </Text>
+                                    </View>
+                                  </View>
+                                  <Text className="mt-1.5 text-sm font-extrabold text-brand-ink">
+                                    {cls.title}
+                                  </Text>
+                                  <Text className="mt-0.5 text-[11px] font-semibold text-brand-muted">
+                                    {cls.courseTitle} • Teacher:{' '}
+                                    {cls.assignedTeacherName || 'Faculty'}
+                                  </Text>
+                                </View>
+
+                                <Pressable
+                                  disabled={busy}
+                                  onPress={() => handleDeleteAdminLiveClass(cls)}
+                                  className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
+                                >
+                                  <Trash2 color="#D9232D" size={14} />
+                                </Pressable>
+                              </View>
+
+                              {/* Reassign Teacher + Live Controls */}
+                              <ScrollView
+                                horizontal
+                                showsHorizontalScrollIndicator={false}
+                                className="mt-2.5"
+                                contentContainerStyle={{ gap: 6 }}
+                              >
+                                {teachersList.map((t) => {
+                                  const isAssigned = cls.assignedTeacherId === t.id;
+                                  return (
+                                    <Pressable
+                                      key={t.id}
+                                      disabled={busy || isAssigned}
+                                      onPress={() =>
+                                        handleReassignAdminClassTeacher(cls.id, t.id)
+                                      }
+                                      className={`rounded-lg border px-2.5 py-1 ${
+                                        isAssigned
+                                          ? 'border-brand-indigo bg-brand-indigo'
+                                          : 'border-slate-200 bg-white'
+                                      }`}
+                                    >
+                                      <Text
+                                        className={`text-[10px] font-bold ${
+                                          isAssigned ? 'text-white' : 'text-slate-700'
+                                        }`}
+                                      >
+                                        {isAssigned
+                                          ? `Assigned: ${t.full_name || t.email}`
+                                          : `Reassign → ${t.full_name || t.email}`}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                })}
+                              </ScrollView>
+
+                              <View className="mt-2.5 flex-row gap-2">
+                                <Pressable
+                                  disabled={busy}
+                                  onPress={() => router.push(`/classroom/${cls.id}`)}
+                                  className="flex-1 items-center rounded-xl bg-brand-indigo py-2"
+                                >
+                                  <Text className="text-[11px] font-extrabold text-white">
+                                    Open Room
+                                  </Text>
+                                </Pressable>
+                                {cls.status === 'live' ? (
+                                  <Pressable
+                                    disabled={busy}
+                                    onPress={() => handleEndAdminLiveClass(cls.id)}
+                                    className="flex-1 items-center rounded-xl bg-slate-900 py-2"
+                                  >
+                                    <Text className="text-[11px] font-extrabold text-white">
+                                      End Live Class
+                                    </Text>
+                                  </Pressable>
+                                ) : null}
+                              </View>
+                            </View>
+                          );
+                        })
+                      )}
+                    </View>
+
+                    {/* Recorded Lectures Management */}
+                    <View className="rounded-3xl border border-brand-border bg-white p-5">
+                      <Text className="mb-3 text-base font-extrabold text-brand-ink">
+                        Uploaded Recorded Classes ({adminRecordedClasses.length})
+                      </Text>
+                      {adminRecordedClasses.length === 0 ? (
+                        <Text className="text-xs text-brand-muted">
+                          No recorded lectures found yet.
+                        </Text>
+                      ) : (
+                        adminRecordedClasses.slice(0, 30).map((lec) => (
+                          <View
+                            key={lec.id}
+                            className="mb-2 flex-row items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 p-3"
+                          >
+                            <View className="flex-1 pr-2">
+                              <Text className="text-xs font-extrabold text-brand-ink">
+                                {lec.title}
+                              </Text>
+                              <Text className="mt-0.5 text-[10px] font-medium text-brand-muted">
+                                {lec.courseTitle} • {lec.subject || 'General'}
+                                {lec.chapter ? ` / ${lec.chapter}` : ''}
+                              </Text>
+                            </View>
+                            <Pressable
+                              disabled={busyAdminClassId === lec.id}
+                              onPress={() => handleDeleteAdminRecordedClass(lec)}
+                              className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
+                            >
+                              <Trash2 color="#D9232D" size={14} />
+                            </Pressable>
+                          </View>
+                        ))
+                      )}
+                    </View>
+                  </View>
                 ) : null}
 
                 {adminTab === 'banners' ? (
@@ -1620,12 +2434,26 @@ export default function HomeScreen() {
                                   {u.email}
                                 </Text>
                               </View>
-                              {updatingUserId === u.id ? (
+                              {updatingUserId === u.id ||
+                              deletingUserId === u.id ? (
                                 <ActivityIndicator
                                   size="small"
                                   color="#D9232D"
                                 />
-                              ) : null}
+                              ) : u.id !== profile?.id ? (
+                                <Pressable
+                                  onPress={() => handleAdminRemoveUser(u)}
+                                  className="h-8 w-8 items-center justify-center rounded-xl bg-red-50"
+                                >
+                                  <Trash2 color="#D9232D" size={14} />
+                                </Pressable>
+                              ) : (
+                                <View className="rounded-full bg-indigo-50 px-2 py-0.5">
+                                  <Text className="text-[9px] font-extrabold uppercase text-brand-indigo">
+                                    You
+                                  </Text>
+                                </View>
+                              )}
                             </View>
                             <View className="mt-2.5 flex-row gap-1.5">
                               {(['student', 'teacher', 'admin'] as const).map(
@@ -1634,7 +2462,10 @@ export default function HomeScreen() {
                                   return (
                                     <Pressable
                                       key={r}
-                                      disabled={updatingUserId === u.id}
+                                      disabled={
+                                        updatingUserId === u.id ||
+                                        deletingUserId === u.id
+                                      }
                                       onPress={() =>
                                         handleAdminChangeUserRole(u, r)
                                       }
@@ -1925,6 +2756,106 @@ export default function HomeScreen() {
                 />
               </View>
 
+              {/* Dynamic Batch Subjects, Topics & Per-Subject Teachers */}
+              <View className="mb-4 rounded-2xl border border-brand-border bg-slate-50 p-3.5">
+                <View className="mb-2 flex-row items-center gap-1.5">
+                  <Layers color="#3730A3" size={15} />
+                  <Text className="text-xs font-extrabold uppercase text-brand-indigo">
+                    Subjects, Topics & Subject Teachers ({batchSubjects.length})
+                  </Text>
+                </View>
+                <Text className="mb-2.5 text-[11px] text-brand-muted">
+                  Students browse classes & PDFs grouped under these subjects. Add subjects now or update them anytime later.
+                </Text>
+
+                {batchSubjects.map((sub) => (
+                  <View
+                    key={sub.id}
+                    className="mb-2 flex-row items-center justify-between rounded-xl border border-slate-200 bg-white p-2.5"
+                  >
+                    <View className="flex-1 pr-2">
+                      <Text className="text-xs font-extrabold text-brand-ink">
+                        {sub.name}
+                      </Text>
+                      {sub.topics.length > 0 ? (
+                        <Text className="text-[10px] text-brand-muted">
+                          Topics: {sub.topics.join(', ')}
+                        </Text>
+                      ) : null}
+                      {sub.teacherName ? (
+                        <Text className="text-[10px] font-bold text-brand-indigo">
+                          Teacher: {sub.teacherName}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        setBatchSubjects((prev) =>
+                          prev.filter((item) => item.id !== sub.id),
+                        )
+                      }
+                      className="h-7 w-7 items-center justify-center rounded-lg bg-red-50"
+                    >
+                      <Trash2 color="#D9232D" size={13} />
+                    </Pressable>
+                  </View>
+                ))}
+
+                <TextInput
+                  className="mb-2 rounded-xl border border-brand-border bg-white px-3 py-2 text-xs font-semibold text-brand-ink"
+                  placeholder="Subject name (e.g. History, Physics, Reasoning)"
+                  placeholderTextColor="#94A3B8"
+                  value={newSubjectName}
+                  onChangeText={setNewSubjectName}
+                />
+                <TextInput
+                  className="mb-2 rounded-xl border border-brand-border bg-white px-3 py-2 text-xs text-brand-ink"
+                  placeholder="Topics comma-separated (optional: Ancient, Medieval)"
+                  placeholderTextColor="#94A3B8"
+                  value={newSubjectTopics}
+                  onChangeText={setNewSubjectTopics}
+                />
+                {teachersList.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    className="mb-2"
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {teachersList.map((t) => {
+                      const picked = newSubjectTeacherId === t.id;
+                      return (
+                        <Pressable
+                          key={t.id}
+                          onPress={() => setNewSubjectTeacherId(t.id)}
+                          className={`rounded-lg border px-2.5 py-1 ${
+                            picked
+                              ? 'border-brand-indigo bg-indigo-50'
+                              : 'border-slate-200 bg-white'
+                          }`}
+                        >
+                          <Text
+                            className={`text-[10px] font-bold ${
+                              picked ? 'text-brand-indigo' : 'text-slate-700'
+                            }`}
+                          >
+                            {t.full_name || t.email}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+                <Pressable
+                  onPress={handleAddSubjectToBatchDraft}
+                  className="items-center rounded-xl bg-brand-indigo py-2"
+                >
+                  <Text className="text-[11px] font-extrabold uppercase text-white">
+                    + Add Subject / Topic to Batch
+                  </Text>
+                </Pressable>
+              </View>
+
               <Pressable
                 disabled={savingBatch}
                 onPress={handleAdminSaveBatch}
@@ -1975,11 +2906,46 @@ export default function HomeScreen() {
               </View>
 
               <Text className="mb-1 text-xs font-bold uppercase text-brand-muted">
-                Subject Name (e.g. Maths, Reasoning, GS)
+                Subject Name (Pick batch subject or type custom)
               </Text>
+              {facultyModalCourse &&
+              extractCourseMetadata(facultyModalCourse).subjects.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  className="mb-2"
+                  contentContainerStyle={{ gap: 6 }}
+                >
+                  {extractCourseMetadata(facultyModalCourse).subjects.map(
+                    (sub) => (
+                      <Pressable
+                        key={sub.id}
+                        onPress={() => setFacultySubject(sub.name)}
+                        className={`rounded-full border px-3 py-1 ${
+                          facultySubject.toLowerCase() ===
+                          sub.name.toLowerCase()
+                            ? 'border-brand-crimson bg-brand-crimson'
+                            : 'border-slate-200 bg-slate-50'
+                        }`}
+                      >
+                        <Text
+                          className={`text-[11px] font-extrabold ${
+                            facultySubject.toLowerCase() ===
+                            sub.name.toLowerCase()
+                              ? 'text-white'
+                              : 'text-slate-700'
+                          }`}
+                        >
+                          {sub.name}
+                        </Text>
+                      </Pressable>
+                    ),
+                  )}
+                </ScrollView>
+              ) : null}
               <TextInput
                 className="mb-3 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm font-medium text-brand-ink"
-                placeholder="Mathematics"
+                placeholder="Subject Name (e.g. Polity, Physics, Maths)"
                 placeholderTextColor="#94A3B8"
                 value={facultySubject}
                 onChangeText={setFacultySubject}
@@ -2612,7 +3578,7 @@ export default function HomeScreen() {
                       if (banner.course_id) {
                         router.push(`/course/${banner.course_id}`);
                       } else if (banner.action_url) {
-                        void Linking.openURL(banner.action_url);
+                        void openSafeExternalUrl(banner.action_url);
                       }
                     }}
                     className="h-48 overflow-hidden rounded-3xl border border-slate-200 bg-brand-ink shadow-sm"
@@ -2829,6 +3795,106 @@ export default function HomeScreen() {
             </View>
           ) : null}
 
+          {featuredTests.length > 0 ? (
+            <View className="mb-6">
+              <View className="mb-2.5 flex-row items-center justify-between">
+                <View className="flex-row items-center gap-1.5">
+                  <Award color="#D9232D" size={16} />
+                  <Text className="text-base font-extrabold text-brand-ink">
+                    Popular & Featured Mock Tests
+                  </Text>
+                </View>
+                <Text className="text-xs font-bold text-brand-crimson">
+                  CBT Exam Mode
+                </Text>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 12 }}
+              >
+                {featuredTests.map((t) => {
+                  const testMeta = extractTestMetadata(t);
+                  const catMeta = getTestCategoryMeta(testMeta.category);
+                  const parentCourse = courses.find((c) => c.id === t.course_id);
+                  const canAttempt =
+                    enrolledIds.has(t.course_id) ||
+                    Number(parentCourse?.price ?? 0) === 0;
+                  return (
+                    <Pressable
+                      key={t.id}
+                      onPress={() => {
+                        if (canAttempt) {
+                          router.push(`/course/test/${t.id}` as Href);
+                        } else {
+                          router.push(`/course/${t.course_id}`);
+                        }
+                      }}
+                      className="w-72 rounded-2xl border border-brand-border bg-white p-4 shadow-sm"
+                    >
+                      <View className="flex-row flex-wrap items-center justify-between gap-1.5">
+                        <View
+                          style={{ backgroundColor: catMeta.badgeBg }}
+                          className="rounded-full px-2.5 py-0.5"
+                        >
+                          <Text
+                            style={{ color: catMeta.badgeText }}
+                            className="text-[10px] font-extrabold uppercase"
+                          >
+                            {catMeta.label}
+                          </Text>
+                        </View>
+                        {testMeta.isFeatured ? (
+                          <View className="rounded-full bg-brand-saffron px-2 py-0.5">
+                            <Text className="text-[9px] font-extrabold uppercase text-brand-ink">
+                              ★ POPULAR
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+
+                      <Text
+                        numberOfLines={2}
+                        className="mt-2.5 text-sm font-extrabold text-brand-ink"
+                      >
+                        {t.title}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        className="mt-1 text-[11px] font-semibold text-brand-muted"
+                      >
+                        {parentCourse?.title ?? 'TechStood Test Series'} •{' '}
+                        {t.duration_minutes} mins
+                      </Text>
+
+                      {testMeta.subjects.length > 0 ? (
+                        <Text
+                          numberOfLines={1}
+                          className="mt-1 text-[10px] font-bold text-brand-indigo"
+                        >
+                          Subjects: {testMeta.subjects.join(' • ')}
+                        </Text>
+                      ) : null}
+
+                      <View className="mt-3 flex-row items-center justify-between border-t border-slate-100 pt-2.5">
+                        <Text className="text-[11px] font-bold text-slate-600">
+                          +{t.positive_marks} / -{t.negative_marks} Marks
+                        </Text>
+                        <View className="flex-row items-center gap-1 rounded-lg bg-brand-crimson px-3 py-1.5">
+                          <Play color="#FFFFFF" size={11} />
+                          <Text className="text-[11px] font-extrabold text-white">
+                            {canAttempt ? 'Attempt Now' : 'Enroll Batch'}
+                          </Text>
+                        </View>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
+
           <View className="mb-3 flex-row items-center justify-between">
             <View className="flex-row items-center gap-1.5">
               <Sparkles color="#D9232D" size={16} />
@@ -2862,8 +3928,9 @@ export default function HomeScreen() {
                 const isEnrolled = enrolledIds.has(course.id);
                 const isFree = Number(course.price) === 0;
                 const totalLessons = lessonCounts[course.id] ?? 0;
-                const { validityDays, cleanDescription } =
-                  extractValidityFromCourse(course);
+                const courseMeta = extractCourseMetadata(course);
+                const validityDays = courseMeta.validityDays;
+                const cleanDescription = courseMeta.cleanDescription;
                 return (
                   <Pressable
                     key={course.id}
@@ -2976,7 +4043,9 @@ export default function HomeScreen() {
             <View className="mt-3.5 flex-row flex-wrap gap-2">
               {appSettings?.whatsapp_url ? (
                 <Pressable
-                  onPress={() => void Linking.openURL(appSettings.whatsapp_url!)}
+                  onPress={() =>
+                    void openSafeExternalUrl(appSettings.whatsapp_url)
+                  }
                   className="flex-row items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2"
                 >
                   <MessageCircle color="#16A34A" size={14} />
@@ -2987,7 +4056,9 @@ export default function HomeScreen() {
               ) : null}
               {appSettings?.telegram_url ? (
                 <Pressable
-                  onPress={() => void Linking.openURL(appSettings.telegram_url!)}
+                  onPress={() =>
+                    void openSafeExternalUrl(appSettings.telegram_url)
+                  }
                   className="flex-row items-center gap-1.5 rounded-xl bg-sky-50 px-3 py-2"
                 >
                   <Send color="#0284C7" size={14} />
@@ -2998,7 +4069,9 @@ export default function HomeScreen() {
               ) : null}
               {appSettings?.youtube_url ? (
                 <Pressable
-                  onPress={() => void Linking.openURL(appSettings.youtube_url!)}
+                  onPress={() =>
+                    void openSafeExternalUrl(appSettings.youtube_url)
+                  }
                   className="flex-row items-center gap-1.5 rounded-xl bg-red-50 px-3 py-2"
                 >
                   <Youtube color="#DC2626" size={14} />
@@ -3010,7 +4083,7 @@ export default function HomeScreen() {
               {appSettings?.support_email ? (
                 <Pressable
                   onPress={() =>
-                    void Linking.openURL(`mailto:${appSettings.support_email}`)
+                    void openSafeExternalUrl(`mailto:${appSettings.support_email}`)
                   }
                   className="flex-row items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2"
                 >

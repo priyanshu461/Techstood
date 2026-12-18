@@ -15,6 +15,7 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
 import type { Course, LiveSession, StageRole } from '../types/index.js';
+import { extractCourseMeta } from '../utils/courseMeta.js';
 import { isTeacherAssignedToCourse } from '../utils/courseAccess.js';
 import { isEnrollmentActiveAndValid } from '../utils/courseValidity.js';
 
@@ -80,10 +81,26 @@ const syncLiveSessionToRecordedLesson = async (params: {
 
   if (existing && existing.length > 0) return;
 
-  const { count } = await supabaseAdmin
-    .from('recorded_lessons')
-    .select('id', { count: 'exact', head: true })
-    .eq('course_id', params.session.course_id);
+  const [{ count }, { data: courseRow }] = await Promise.all([
+    supabaseAdmin
+      .from('recorded_lessons')
+      .select('id', { count: 'exact', head: true })
+      .eq('course_id', params.session.course_id),
+    supabaseAdmin
+      .from('courses')
+      .select('description, validity_days, subjects_json')
+      .eq('id', params.session.course_id)
+      .maybeSingle<{
+        description: string | null;
+        validity_days?: number | null;
+        subjects_json?: unknown;
+      }>(),
+  ]);
+
+  const sessionMeta = courseRow
+    ? extractCourseMeta(courseRow).classAssignments[params.session.id]
+    : undefined;
+  const resolvedSubject = sessionMeta?.subject?.trim() || 'Live Replay';
 
   const chapterDate = params.session.scheduled_at
     ? new Date(params.session.scheduled_at).toLocaleDateString('en-IN', {
@@ -95,7 +112,7 @@ const syncLiveSessionToRecordedLesson = async (params: {
   await supabaseAdmin.from('recorded_lessons').insert({
     course_id: params.session.course_id,
     title: `${params.session.title} (Live Recording)`,
-    subject: 'Live Replay',
+    subject: resolvedSubject,
     chapter: chapterDate,
     video_provider: isYt ? 'youtube' : 'supabase',
     youtube_video_id: isYt ? ytId : null,

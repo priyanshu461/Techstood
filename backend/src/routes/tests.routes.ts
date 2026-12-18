@@ -16,7 +16,17 @@ interface MockTestRow {
   duration_minutes: number;
   positive_marks: number;
   negative_marks: number;
+  is_published?: boolean;
+  category?: string | null;
+  subjects_json?: string[] | null;
+  is_featured?: boolean | null;
 }
+
+const submitTestSchema = z.object({
+  answers: z.record(z.string(), z.string()).default({}),
+  timeTakenSeconds: z.number().int().min(0).max(86400).default(0),
+  questionIds: z.array(z.string().uuid()).optional(),
+});
 
 interface MockQuestionRow {
   id: string;
@@ -68,6 +78,10 @@ const verifyTestAccess = async (
       return { status: 403, error: 'Forbidden: not assigned to this batch' };
     }
     return { test };
+  }
+
+  if (test.is_published === false) {
+    return { status: 403, error: 'This mock test is not published yet' };
   }
 
   const [{ data: enrollment }, { data: courseRow }] = await Promise.all([
@@ -137,6 +151,155 @@ const generateStructuredFallbackSolution = (q: MockQuestionRow): string => {
 };
 
 /**
+ * GET /api/tests/:testId/exam
+ * Securely returns test metadata & questions WITHOUT leaking `correct_option` or `explanation`
+ * to students while attempting the exam.
+ */
+testsRouter.get(
+  '/:testId/exam',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const user = req.user!;
+      const testIdParam = String(req.params.testId ?? '');
+      const access = await verifyTestAccess(testIdParam, user);
+      if ('error' in access) {
+        res.status(access.status).json({ error: access.error });
+        return;
+      }
+
+      const [{ data: qRows }, { data: latestAttempt }] = await Promise.all([
+        supabaseAdmin
+          .from('mock_questions')
+          .select('*')
+          .eq('test_id', access.test.id)
+          .order('order_index', { ascending: true }),
+        supabaseAdmin
+          .from('mock_attempts')
+          .select('*')
+          .eq('test_id', access.test.id)
+          .eq('user_id', user.id)
+          .order('submitted_at', { ascending: false })
+          .limit(1)
+          .maybeSingle<MockAttemptRow>(),
+      ]);
+
+      const rawQuestions = (qRows as MockQuestionRow[]) ?? [];
+      const canSeeAnswerKey =
+        user.role === 'admin' || user.role === 'teacher';
+
+      const questions = rawQuestions.map((q) => ({
+        ...q,
+        correct_option: canSeeAnswerKey ? q.correct_option : '',
+        explanation: canSeeAnswerKey ? q.explanation : '',
+      }));
+
+      res.json({
+        test: access.test,
+        questions,
+        latestAttempt: latestAttempt ?? null,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
+ * POST /api/tests/:testId/submit
+ * Authoritative server-side grading so scores and accuracy cannot be forged client-side.
+ * Returns the recorded attempt plus full graded questions with explanations.
+ */
+testsRouter.post(
+  '/:testId/submit',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const parsed = submitTestSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.flatten() });
+        return;
+      }
+
+      const user = req.user!;
+      const testIdParam = String(req.params.testId ?? '');
+      const access = await verifyTestAccess(testIdParam, user);
+      if ('error' in access) {
+        res.status(access.status).json({ error: access.error });
+        return;
+      }
+
+      const { data: qRows } = await supabaseAdmin
+        .from('mock_questions')
+        .select('*')
+        .eq('test_id', access.test.id)
+        .order('order_index', { ascending: true });
+
+      const allQuestions = (qRows as MockQuestionRow[]) ?? [];
+      const subsetSet =
+        parsed.data.questionIds && parsed.data.questionIds.length > 0
+          ? new Set(parsed.data.questionIds)
+          : null;
+      const evaluatedQuestions = subsetSet
+        ? allQuestions.filter((q) => subsetSet.has(q.id))
+        : allQuestions;
+
+      const posMarks = Number(access.test.positive_marks || 4);
+      const negMarks = Number(access.test.negative_marks || 0);
+      let correct = 0;
+      let wrong = 0;
+
+      const cleanAnswers: Record<string, string> = {};
+      for (const q of evaluatedQuestions) {
+        const picked = parsed.data.answers[q.id];
+        if (typeof picked === 'string' && picked.trim()) {
+          const opt = picked.trim();
+          cleanAnswers[q.id] = opt;
+          if (opt === q.correct_option) {
+            correct += 1;
+          } else {
+            wrong += 1;
+          }
+        }
+      }
+
+      const attempted = correct + wrong;
+      const rawScore = correct * posMarks - wrong * negMarks;
+      const score = Number(rawScore.toFixed(2));
+      const accuracy =
+        attempted > 0 ? Number(((correct / attempted) * 100).toFixed(2)) : 0;
+
+      const { data: insertedAttempt, error: insertErr } = await supabaseAdmin
+        .from('mock_attempts')
+        .insert({
+          test_id: access.test.id,
+          user_id: user.id,
+          answers_json: cleanAnswers,
+          score,
+          accuracy,
+          time_taken_seconds: Math.max(0, Math.floor(parsed.data.timeTakenSeconds)),
+        })
+        .select('*')
+        .single<MockAttemptRow>();
+
+      if (insertErr || !insertedAttempt) {
+        res.status(400).json({
+          error: insertErr?.message ?? 'Failed to record attempt',
+        });
+        return;
+      }
+
+      res.status(201).json({
+        attempt: insertedAttempt,
+        gradedQuestions: allQuestions,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
  * GET /api/tests/:testId/analytics
  * Returns official Testbook-style rank, percentile, topper/average benchmarks,
  * per-question candidate accuracy %, leaderboard, and user attempt history.
@@ -164,13 +327,13 @@ testsRouter.get(
             .order('time_taken_seconds', { ascending: true }),
           supabaseAdmin
             .from('mock_questions')
-            .select('id, correct_option')
-            .eq('test_id', access.test.id),
+            .select('*')
+            .eq('test_id', access.test.id)
+            .order('order_index', { ascending: true }),
         ]);
 
       const allAttempts = (attemptsData as MockAttemptRow[]) ?? [];
-      const questions =
-        (questionRows as Array<{ id: string; correct_option: string }>) ?? [];
+      const questions = (questionRows as MockQuestionRow[]) ?? [];
 
       // Best attempt per student for official rank leaderboard
       const bestByUser = new Map<string, MockAttemptRow>();
@@ -281,6 +444,11 @@ testsRouter.get(
             new Date(a.submitted_at).getTime(),
         );
 
+      const includeReviewQuestions =
+        user.role === 'admin' ||
+        user.role === 'teacher' ||
+        userAttempts.length > 0;
+
       res.json({
         testId: access.test.id,
         totalCandidates,
@@ -291,6 +459,7 @@ testsRouter.get(
         leaderboard,
         questionStats,
         userAttempts,
+        reviewQuestions: includeReviewQuestions ? questions : [],
       });
     } catch (err) {
       next(err);

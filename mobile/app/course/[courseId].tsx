@@ -40,11 +40,21 @@ import {
 } from 'lucide-react-native';
 import { api } from '@/lib/api';
 import {
+  extractCourseMetadata,
+  mergeSubjectsWithCoTeachers,
+} from '@/lib/courseSubjects';
+import {
   extractValidityFromCourse,
   formatValidityLabel,
   getEnrollmentValidityInfo,
   type EnrollmentValidityInfo,
 } from '@/lib/courseValidity';
+import {
+  TEST_CATEGORY_OPTIONS,
+  extractTestMetadata,
+  getTestCategoryMeta,
+  type TestCategory,
+} from '@/lib/testConfig';
 import {
   downloadLessonPdf,
   getDownloadedNotes,
@@ -138,6 +148,10 @@ export default function CourseDetailScreen() {
       ? paramTab
       : 'live';
   const [activeTab, setActiveTab] = useState<BatchTab>(initialTab);
+  const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('All');
+  const [selectedTestCategory, setSelectedTestCategory] = useState<
+    'all' | TestCategory
+  >('all');
   const [isEnrolled, setIsEnrolled] = useState(false);
 
   // Attach Live Recording modal (Faculty / Admin)
@@ -789,6 +803,120 @@ export default function CourseDetailScreen() {
     () => lessons.filter((l) => Boolean(l.pdf_notes_url)),
     [lessons],
   );
+  const courseMeta = useMemo(
+    () => (course ? extractCourseMetadata(course) : null),
+    [course],
+  );
+  const mergedSubjects = useMemo(() => {
+    const base = mergeSubjectsWithCoTeachers({
+      courseSubjects: courseMeta?.subjects ?? [],
+      coTeachers,
+    });
+    const seen = new Set(base.map((s) => s.name.toLowerCase()));
+    const extraNames: string[] = [];
+    for (const l of lessons) {
+      const sub = (l.subject || '').trim();
+      if (sub && sub !== 'General' && sub !== 'Live Replay' && !seen.has(sub.toLowerCase())) {
+        seen.add(sub.toLowerCase());
+        extraNames.push(sub);
+      }
+    }
+    return [
+      ...base,
+      ...extraNames.map((name, idx) => ({
+        id: `lesson-sub-${idx}`,
+        name,
+        topics: [],
+        teacherId: null,
+        teacherName: null,
+      })),
+    ];
+  }, [coTeachers, courseMeta?.subjects, lessons]);
+
+  const subjectFilterNames = useMemo(
+    () => ['All', ...mergedSubjects.map((s) => s.name)],
+    [mergedSubjects],
+  );
+
+  const getSessionSubject = useCallback(
+    (s: LiveSession) =>
+      (
+        s.subject_name ||
+        courseMeta?.classAssignments[s.id]?.subject ||
+        ''
+      ).trim(),
+    [courseMeta?.classAssignments],
+  );
+
+  const filteredLiveNowList = useMemo(
+    () =>
+      selectedSubjectFilter === 'All'
+        ? liveNowList
+        : liveNowList.filter(
+            (s) =>
+              getSessionSubject(s).toLowerCase() ===
+              selectedSubjectFilter.toLowerCase(),
+          ),
+    [getSessionSubject, liveNowList, selectedSubjectFilter],
+  );
+
+  const filteredUpcomingList = useMemo(
+    () =>
+      selectedSubjectFilter === 'All'
+        ? upcomingList
+        : upcomingList.filter(
+            (s) =>
+              getSessionSubject(s).toLowerCase() ===
+              selectedSubjectFilter.toLowerCase(),
+          ),
+    [getSessionSubject, upcomingList, selectedSubjectFilter],
+  );
+
+  const filteredCompletedList = useMemo(
+    () =>
+      selectedSubjectFilter === 'All'
+        ? completedList
+        : completedList.filter(
+            (s) =>
+              getSessionSubject(s).toLowerCase() ===
+              selectedSubjectFilter.toLowerCase(),
+          ),
+    [completedList, getSessionSubject, selectedSubjectFilter],
+  );
+
+  const filteredLessons = useMemo(
+    () =>
+      selectedSubjectFilter === 'All'
+        ? lessons
+        : lessons.filter(
+            (l) =>
+              (l.subject || 'General').trim().toLowerCase() ===
+              selectedSubjectFilter.toLowerCase(),
+          ),
+    [lessons, selectedSubjectFilter],
+  );
+
+  const filteredPdfLessons = useMemo(
+    () =>
+      selectedSubjectFilter === 'All'
+        ? pdfLessons
+        : pdfLessons.filter(
+            (l) =>
+              (l.subject || 'General').trim().toLowerCase() ===
+              selectedSubjectFilter.toLowerCase(),
+          ),
+    [pdfLessons, selectedSubjectFilter],
+  );
+
+  const filteredMockTests = useMemo(
+    () =>
+      selectedTestCategory === 'all'
+        ? mockTests
+        : mockTests.filter(
+            (t) => extractTestMetadata(t).category === selectedTestCategory,
+          ),
+    [mockTests, selectedTestCategory],
+  );
   const facultyLabel = useMemo(() => {
     const names: string[] = [];
     if (course?.teacher?.full_name) {
@@ -949,6 +1077,42 @@ export default function CourseDetailScreen() {
             contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
             keyboardShouldPersistTaps="handled"
           >
+            {/* Batch Dynamic Subjects Filter Bar */}
+            {(activeTab === 'live' ||
+              activeTab === 'recorded' ||
+              activeTab === 'notes') &&
+            subjectFilterNames.length > 1 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                className="mb-4"
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {subjectFilterNames.map((subName) => {
+                  const selected = selectedSubjectFilter === subName;
+                  return (
+                    <Pressable
+                      key={subName}
+                      onPress={() => setSelectedSubjectFilter(subName)}
+                      className={`rounded-full border px-3.5 py-1.5 ${
+                        selected
+                          ? 'border-brand-indigo bg-brand-indigo'
+                          : 'border-brand-border bg-white'
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-extrabold ${
+                          selected ? 'text-white' : 'text-brand-ink'
+                        }`}
+                      >
+                        {subName}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
             {/* TAB 1: LIVE CLASSES */}
             {activeTab === 'live' ? (
               sessions.length === 0 ? (
@@ -963,21 +1127,32 @@ export default function CourseDetailScreen() {
                 </View>
               ) : (
                 <>
-                  {liveNowList.length > 0 ? (
+                  {filteredLiveNowList.length > 0 ? (
                     <View className="mb-4">
                       <Text className="mb-2 text-xs font-extrabold uppercase tracking-wider text-brand-crimson">
                         ● Live Now
                       </Text>
-                      {liveNowList.map((s) => (
+                      {filteredLiveNowList.map((s) => {
+                        const subjLabel = getSessionSubject(s);
+                        return (
                         <View
                           key={s.id}
                           className="mb-2.5 flex-row items-center justify-between rounded-2xl border border-red-200 bg-white p-4 shadow-sm"
                         >
                           <View className="flex-1 pr-3">
-                            <View className="self-start rounded-full bg-brand-crimson px-2 py-0.5">
-                              <Text className="text-[9px] font-extrabold uppercase text-white">
-                                LIVE NOW
-                              </Text>
+                            <View className="flex-row flex-wrap items-center gap-1.5">
+                              <View className="self-start rounded-full bg-brand-crimson px-2 py-0.5">
+                                <Text className="text-[9px] font-extrabold uppercase text-white">
+                                  LIVE NOW
+                                </Text>
+                              </View>
+                              {subjLabel ? (
+                                <View className="rounded-full bg-indigo-50 px-2 py-0.5">
+                                  <Text className="text-[9px] font-extrabold uppercase text-brand-indigo">
+                                    {subjLabel}
+                                  </Text>
+                                </View>
+                              ) : null}
                             </View>
                             <Text className="mt-1.5 text-sm font-extrabold text-brand-ink">
                               {s.title}
@@ -992,23 +1167,31 @@ export default function CourseDetailScreen() {
                             </Text>
                           </Pressable>
                         </View>
-                      ))}
+                      )})}
                     </View>
                   ) : null}
 
-                  {upcomingList.length > 0 ? (
+                  {filteredUpcomingList.length > 0 ? (
                     <View className="mb-4">
                       <Text className="mb-2 text-xs font-extrabold uppercase tracking-wider text-amber-800">
                         Upcoming Classes
                       </Text>
-                      {upcomingList.map((s) => {
+                      {filteredUpcomingList.map((s) => {
                         const reminded = reminderIds.has(s.id);
+                        const subjLabel = getSessionSubject(s);
                         return (
                           <View
                             key={s.id}
                             className="mb-2.5 flex-row items-center justify-between rounded-2xl border border-brand-border bg-white p-4"
                           >
                             <View className="flex-1 pr-3">
+                              {subjLabel ? (
+                                <View className="mb-1 self-start rounded-full bg-indigo-50 px-2 py-0.5">
+                                  <Text className="text-[9px] font-extrabold uppercase text-brand-indigo">
+                                    {subjLabel}
+                                  </Text>
+                                </View>
+                              ) : null}
                               <Text className="text-sm font-extrabold text-brand-ink">
                                 {s.title}
                               </Text>
@@ -1061,12 +1244,13 @@ export default function CourseDetailScreen() {
                     </View>
                   ) : null}
 
-                  {completedList.length > 0 ? (
+                  {filteredCompletedList.length > 0 ? (
                     <View>
                       <Text className="mb-2 text-xs font-extrabold uppercase tracking-wider text-brand-muted">
                         Completed Classes
                       </Text>
-                      {completedList.map((s) => {
+                      {filteredCompletedList.map((s) => {
+                        const subjLabel = getSessionSubject(s);
                         const attended = attendedSessionIds.has(s.id);
                         const hasReplay = Boolean(
                           s.recording_url ||
@@ -1092,6 +1276,7 @@ export default function CourseDetailScreen() {
                                 ) : null}
                               </View>
                               <Text className="mt-0.5 text-[11px] text-brand-muted">
+                                {subjLabel ? `${subjLabel} • ` : ''}
                                 {new Date(s.scheduled_at).toLocaleDateString()} •{' '}
                                 {hasReplay
                                   ? 'Recording Ready'
@@ -1148,18 +1333,20 @@ export default function CourseDetailScreen() {
 
             {/* TAB 2: RECORDED CLASSES */}
             {activeTab === 'recorded' ? (
-              lessons.length === 0 ? (
+              filteredLessons.length === 0 ? (
                 <View className="items-center rounded-2xl border border-brand-border bg-white p-6">
                   <PlayCircle color="#94A3B8" size={28} />
                   <Text className="mt-2 text-sm font-extrabold text-brand-ink">
-                    No Recorded Lectures Yet
+                    {lessons.length === 0
+                      ? 'No Recorded Lectures Yet'
+                      : `No Lectures Under "${selectedSubjectFilter}"`}
                   </Text>
                   <Text className="mt-1 text-center text-xs text-brand-muted">
                     Recorded classes uploaded by faculty will appear here.
                   </Text>
                 </View>
               ) : (
-                lessons.map((lesson, idx) => {
+                filteredLessons.map((lesson, idx) => {
                   const watched = watchedLessonIds.has(lesson.id);
                   return (
                     <Pressable
@@ -1214,18 +1401,20 @@ export default function CourseDetailScreen() {
 
             {/* TAB 3: PDF NOTES */}
             {activeTab === 'notes' ? (
-              pdfLessons.length === 0 ? (
+              filteredPdfLessons.length === 0 ? (
                 <View className="items-center rounded-2xl border border-brand-border bg-white p-6">
                   <FileText color="#94A3B8" size={28} />
                   <Text className="mt-2 text-sm font-extrabold text-brand-ink">
-                    No PDF Notes Uploaded Yet
+                    {pdfLessons.length === 0
+                      ? 'No PDF Notes Uploaded Yet'
+                      : `No PDF Notes Under "${selectedSubjectFilter}"`}
                   </Text>
                   <Text className="mt-1 text-center text-xs text-brand-muted">
                     Class notes and study PDFs will appear here once uploaded.
                   </Text>
                 </View>
               ) : (
-                pdfLessons.map((lesson) => {
+                filteredPdfLessons.map((lesson) => {
                   const local = downloadedNotes[lesson.id];
                   const downloading = downloadingPdfId === lesson.id;
                   return (
@@ -1306,24 +1495,90 @@ export default function CourseDetailScreen() {
                   </Pressable>
                 ) : null}
 
-                {mockTests.length === 0 ? (
+                {/* Category Filter Pills for Mock Tests */}
+                {mockTests.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    className="mb-3"
+                    contentContainerStyle={{ gap: 8 }}
+                  >
+                    {(
+                      [
+                        { id: 'all', label: `All (${mockTests.length})` },
+                        ...TEST_CATEGORY_OPTIONS.map((c) => ({
+                          id: c.id,
+                          label: c.label,
+                        })),
+                      ] as const
+                    ).map((chip) => {
+                      const active = selectedTestCategory === chip.id;
+                      return (
+                        <Pressable
+                          key={chip.id}
+                          onPress={() => setSelectedTestCategory(chip.id)}
+                          className={`rounded-full border px-3.5 py-1.5 ${
+                            active
+                              ? 'border-brand-crimson bg-brand-crimson'
+                              : 'border-brand-border bg-white'
+                          }`}
+                        >
+                          <Text
+                            className={`text-xs font-extrabold ${
+                              active ? 'text-white' : 'text-brand-ink'
+                            }`}
+                          >
+                            {chip.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
+
+                {filteredMockTests.length === 0 ? (
                   <View className="items-center rounded-2xl border border-brand-border bg-white p-6">
                     <ClipboardCheck color="#94A3B8" size={28} />
                     <Text className="mt-2 text-sm font-extrabold text-brand-ink">
-                      No Mock Tests Added Yet
+                      {mockTests.length === 0
+                        ? 'No Mock Tests Added Yet'
+                        : 'No Tests in This Category'}
                     </Text>
                     <Text className="mt-1 text-center text-xs text-brand-muted">
                       Online timed quizzes and test series will appear here.
                     </Text>
                   </View>
                 ) : (
-                  mockTests.map((t) => {
+                  filteredMockTests.map((t) => {
                     const attempt = attemptByTest[t.id];
+                    const tMeta = extractTestMetadata(t);
+                    const catMeta = getTestCategoryMeta(tMeta.category);
                     return (
                       <View
                         key={t.id}
                         className="mb-3 rounded-2xl border border-brand-border bg-white p-4 shadow-sm"
                       >
+                        <View className="mb-2 flex-row flex-wrap items-center gap-1.5">
+                          <View
+                            style={{ backgroundColor: catMeta.badgeBg }}
+                            className="rounded-full px-2.5 py-0.5"
+                          >
+                            <Text
+                              style={{ color: catMeta.badgeText }}
+                              className="text-[10px] font-extrabold uppercase"
+                            >
+                              {catMeta.label}
+                            </Text>
+                          </View>
+                          {tMeta.isFeatured ? (
+                            <View className="rounded-full bg-brand-saffron px-2 py-0.5">
+                              <Text className="text-[9px] font-extrabold uppercase text-brand-ink">
+                                ★ POPULAR
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
+
                         <View className="flex-row items-start justify-between">
                           <View className="flex-1 pr-3">
                             <Text className="text-sm font-extrabold text-brand-ink">
@@ -1333,6 +1588,11 @@ export default function CourseDetailScreen() {
                               {t.duration_minutes} mins • +{t.positive_marks} / -
                               {t.negative_marks}
                             </Text>
+                            {tMeta.subjects.length > 0 ? (
+                              <Text className="mt-1 text-[11px] font-bold text-brand-indigo">
+                                Subjects: {tMeta.subjects.join(' • ')}
+                              </Text>
+                            ) : null}
                           </View>
                           {attempt ? (
                             <View className="rounded-full bg-emerald-50 px-2.5 py-1">
@@ -1343,9 +1603,9 @@ export default function CourseDetailScreen() {
                           ) : null}
                         </View>
 
-                        {t.description ? (
+                        {tMeta.cleanDescription ? (
                           <Text className="mt-2 text-xs text-brand-muted">
-                            {t.description}
+                            {tMeta.cleanDescription}
                           </Text>
                         ) : null}
 
@@ -1354,7 +1614,7 @@ export default function CourseDetailScreen() {
                           className="mt-3 items-center rounded-xl bg-brand-indigo py-2.5"
                         >
                           <Text className="text-xs font-extrabold uppercase text-white">
-                            {attempt ? 'View Scorecard / Retake' : 'Start Test'}
+                            {attempt ? 'View Scorecard / Retake' : 'Attempt Now →'}
                           </Text>
                         </Pressable>
                       </View>
@@ -1638,10 +1898,25 @@ export default function CourseDetailScreen() {
                   Faculty: {facultyLabel}
                 </Text>
               </View>
-              {course.description ? (
+              {courseMeta?.cleanDescription ? (
                 <Text className="mt-3 text-xs leading-5 text-slate-300">
-                  {course.description}
+                  {courseMeta.cleanDescription}
                 </Text>
+              ) : null}
+              {mergedSubjects.length > 0 ? (
+                <View className="mt-3 flex-row flex-wrap gap-1.5">
+                  {mergedSubjects.map((sub) => (
+                    <View
+                      key={sub.id}
+                      className="rounded-full bg-white/15 px-2.5 py-1"
+                    >
+                      <Text className="text-[10px] font-extrabold text-white">
+                        {sub.name}
+                        {sub.teacherName ? ` (${sub.teacherName})` : ''}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
               ) : null}
             </View>
 

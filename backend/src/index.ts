@@ -10,6 +10,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import { env } from './config/env.js';
 import type { AuthenticatedRequest } from './middleware/auth.js';
+import { adminRouter } from './routes/admin.routes.js';
 import { authRouter } from './routes/auth.routes.js';
 import { livekitRouter } from './routes/livekit.routes.js';
 import { paymentRouter } from './routes/payment.routes.js';
@@ -50,6 +51,7 @@ app.get('/health', (_req: Request, res: Response) => {
   });
 });
 
+app.use('/api/admin', adminRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/livekit', livekitRouter);
 app.use('/api/videos', videoRouter);

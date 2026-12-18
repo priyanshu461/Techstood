@@ -29,7 +29,15 @@ import {
   X,
 } from 'lucide-react-native';
 import { api } from '@/lib/api';
+import { extractCourseMetadata } from '@/lib/courseSubjects';
 import { supabase } from '@/lib/supabase';
+import {
+  TEST_CATEGORY_OPTIONS,
+  encodeTestDescriptionWithMeta,
+  extractTestMetadata,
+  getTestCategoryMeta,
+  type TestCategory,
+} from '@/lib/testConfig';
 import { encodeQuestionExplanationWithMeta } from '@/lib/testbookHelper';
 import { extractYouTubeVideoId } from '@/lib/youtube';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -82,6 +90,7 @@ export default function TeacherStudioScreen() {
 
   // Live session state
   const [sessionTitle, setSessionTitle] = useState('');
+  const [liveSubject, setLiveSubject] = useState('');
   const [streamProvider, setStreamProvider] =
     useState<StreamProvider>('livekit');
   const [liveYoutubeInput, setLiveYoutubeInput] = useState('');
@@ -116,6 +125,10 @@ export default function TeacherStudioScreen() {
   // Mock Test creation + MCQ question builder state
   const [testTitle, setTestTitle] = useState('');
   const [testDesc, setTestDesc] = useState('');
+  const [testCategory, setTestCategory] = useState<TestCategory>('full');
+  const [testSubjects, setTestSubjects] = useState<string[]>([]);
+  const [newTestSubjectInput, setNewTestSubjectInput] = useState('');
+  const [testFeatured, setTestFeatured] = useState(false);
   const [testDuration, setTestDuration] = useState('30');
   const [testPosMarks, setTestPosMarks] = useState('4');
   const [testNegMarks, setTestNegMarks] = useState('1');
@@ -319,6 +332,50 @@ export default function TeacherStudioScreen() {
     );
   }
 
+  const selectedCourseObj = assignedCourses.find(
+    (c) => c.id === selectedCourseId,
+  );
+  const selectedCourseMeta = selectedCourseObj
+    ? extractCourseMetadata(selectedCourseObj)
+    : null;
+  const batchDefinedSubjects = selectedCourseMeta?.subjects ?? [];
+  const selectedTestObj = courseTests.find((t) => t.id === selectedTestId);
+  const selectedTestMeta = selectedTestObj
+    ? extractTestMetadata(selectedTestObj)
+    : null;
+
+  const activeQuestionSections = (() => {
+    const combined = new Set<string>();
+    for (const s of selectedTestMeta?.subjects ?? []) {
+      if (s.trim()) combined.add(s.trim());
+    }
+    if (combined.size === 0) {
+      for (const sub of batchDefinedSubjects) {
+        if (sub.name.trim()) combined.add(sub.name.trim());
+      }
+    }
+    if (combined.size === 0) {
+      combined.add('General');
+    }
+    return Array.from(combined);
+  })();
+
+  useEffect(() => {
+    if (!selectedCourseObj) return;
+    const subs = extractCourseMetadata(selectedCourseObj).subjects;
+    const names = subs.map((s) => s.name);
+    const firstSub = names[0];
+    if (firstSub) {
+      setTestSubjects(names);
+      setLiveSubject(firstSub);
+      setSubject(firstSub);
+      setQSection(firstSub);
+    } else {
+      setTestSubjects([]);
+      setLiveSubject('');
+    }
+  }, [selectedCourseObj?.id]);
+
   const parsedLiveYtId = extractYouTubeVideoId(liveYoutubeInput);
   const parsedVodYtId = extractYouTubeVideoId(vodYoutubeInput);
 
@@ -345,25 +402,46 @@ export default function TeacherStudioScreen() {
         Date.now() + Number(scheduleOffsetMins) * 60 * 1000,
       ).toISOString();
 
-      const { data, error } = await supabase
+      const baseInsert = {
+        course_id: selectedCourseId,
+        title: sessionTitle.trim(),
+        stream_provider: streamProvider,
+        youtube_video_id: streamProvider === 'youtube' ? parsedLiveYtId : null,
+        scheduled_at: scheduledAt,
+        status: 'scheduled',
+      };
+
+      let insertRes = await supabase
         .from('live_sessions')
         .insert({
-          course_id: selectedCourseId,
-          title: sessionTitle.trim(),
-          stream_provider: streamProvider,
-          youtube_video_id: streamProvider === 'youtube' ? parsedLiveYtId : null,
-          scheduled_at: scheduledAt,
-          status: 'scheduled',
+          ...baseInsert,
+          subject_name: liveSubject.trim(),
+          assigned_teacher_id: profile?.id ?? null,
         })
         .select('*')
         .single<LiveSession>();
 
-      if (error || !data) {
-        Alert.alert('Error', error?.message ?? 'Failed to schedule session.');
+      if (
+        insertRes.error?.message?.includes('subject_name') ||
+        insertRes.error?.message?.includes('assigned_teacher_id') ||
+        insertRes.error?.message?.includes('schema cache')
+      ) {
+        insertRes = await supabase
+          .from('live_sessions')
+          .insert(baseInsert)
+          .select('*')
+          .single<LiveSession>();
+      }
+
+      if (insertRes.error || !insertRes.data) {
+        Alert.alert(
+          'Error',
+          insertRes.error?.message ?? 'Failed to schedule session.',
+        );
         return;
       }
 
-      setMySessions((prev) => [data, ...prev]);
+      setMySessions((prev) => [insertRes.data!, ...prev]);
       setSessionTitle('');
       setLiveYoutubeInput('');
       Alert.alert(
@@ -626,6 +704,17 @@ export default function TeacherStudioScreen() {
     );
   };
 
+  const handleAddCustomTestSubject = () => {
+    const clean = newTestSubjectInput.trim();
+    if (!clean) return;
+    setTestSubjects((prev) =>
+      prev.some((s) => s.toLowerCase() === clean.toLowerCase())
+        ? prev
+        : [...prev, clean],
+    );
+    setNewTestSubjectInput('');
+  };
+
   // Mock Test Builders
   const handleCreateMockTest = async () => {
     if (!selectedCourseId || !profile?.id) return;
@@ -634,30 +723,67 @@ export default function TeacherStudioScreen() {
       return;
     }
 
+    const cleanSubjects = Array.from(
+      new Set(testSubjects.map((s) => s.trim()).filter(Boolean)),
+    );
+    const encodedDesc = encodeTestDescriptionWithMeta({
+      cleanDescription: testDesc.trim(),
+      category: testCategory,
+      subjects: cleanSubjects,
+      isFeatured: testFeatured,
+    });
+
     setSavingTest(true);
     try {
-      const { data, error } = await supabase
+      const baseTestPayload = {
+        course_id: selectedCourseId,
+        title: testTitle.trim(),
+        description: encodedDesc,
+        duration_minutes: Math.max(1, Number(testDuration) || 30),
+        positive_marks: Math.max(0.5, Number(testPosMarks) || 4),
+        negative_marks: Math.max(0, Number(testNegMarks) || 0),
+        is_published: true,
+        created_by: profile.id,
+      };
+
+      let insertRes = await supabase
         .from('mock_tests')
         .insert({
-          course_id: selectedCourseId,
-          title: testTitle.trim(),
-          description: testDesc.trim(),
-          duration_minutes: Math.max(1, Number(testDuration) || 30),
-          positive_marks: Math.max(0.5, Number(testPosMarks) || 4),
-          negative_marks: Math.max(0, Number(testNegMarks) || 0),
-          is_published: true,
-          created_by: profile.id,
+          ...baseTestPayload,
+          category: testCategory,
+          subjects_json: cleanSubjects,
+          is_featured: testFeatured,
         })
         .select('*')
         .single<MockTest>();
 
-      if (error || !data) {
-        Alert.alert('Error', error?.message ?? 'Could not create test.');
+      if (
+        insertRes.error?.message?.includes('category') ||
+        insertRes.error?.message?.includes('subjects_json') ||
+        insertRes.error?.message?.includes('is_featured') ||
+        insertRes.error?.message?.includes('schema cache')
+      ) {
+        insertRes = await supabase
+          .from('mock_tests')
+          .insert(baseTestPayload)
+          .select('*')
+          .single<MockTest>();
+      }
+
+      if (insertRes.error || !insertRes.data) {
+        Alert.alert(
+          'Error',
+          insertRes.error?.message ?? 'Could not create test.',
+        );
         return;
       }
 
+      const data = insertRes.data;
       setCourseTests((prev) => [data, ...prev]);
       setSelectedTestId(data.id);
+      if (cleanSubjects[0]) {
+        setQSection(cleanSubjects[0]);
+      }
       setTestTitle('');
       setTestDesc('');
       Alert.alert(
@@ -953,6 +1079,47 @@ export default function TeacherStudioScreen() {
               ) : null}
 
               <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
+                Subject (Optional — Pick from Batch Subjects or Type)
+              </Text>
+              {batchDefinedSubjects.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  className="mb-2"
+                  contentContainerStyle={{ gap: 6 }}
+                >
+                  {batchDefinedSubjects.map((sub) => (
+                    <Pressable
+                      key={sub.id}
+                      onPress={() => setLiveSubject(sub.name)}
+                      className={`rounded-full border px-3 py-1 ${
+                        liveSubject.toLowerCase() === sub.name.toLowerCase()
+                          ? 'border-brand-crimson bg-brand-crimson'
+                          : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <Text
+                        className={`text-[11px] font-extrabold ${
+                          liveSubject.toLowerCase() === sub.name.toLowerCase()
+                            ? 'text-white'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {sub.name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
+              <TextInput
+                className="rounded-2xl border border-brand-border bg-slate-50 px-4 py-2.5 text-xs font-semibold text-brand-ink"
+                placeholder="Subject (e.g. Polity, Physics, Maths)"
+                placeholderTextColor="#94A3B8"
+                value={liveSubject}
+                onChangeText={setLiveSubject}
+              />
+
+              <Text className="mb-1.5 mt-4 text-xs font-bold uppercase text-brand-muted">
                 Lecture Topic
               </Text>
               <TextInput
@@ -1016,6 +1183,13 @@ export default function TeacherStudioScreen() {
             </Text>
             {mySessions.map((session) => {
               const busy = busySessionId === session.id;
+              const fallbackAssignment =
+                selectedCourseMeta?.classAssignments[session.id];
+              const resolvedSubject =
+                session.subject_name || fallbackAssignment?.subject || '';
+              const assignedToMe =
+                session.assigned_teacher_id === profile?.id ||
+                fallbackAssignment?.teacherId === profile?.id;
               return (
                 <View
                   key={session.id}
@@ -1023,6 +1197,22 @@ export default function TeacherStudioScreen() {
                 >
                   <View className="flex-row items-start justify-between">
                     <View className="flex-1 pr-3">
+                      <View className="mb-1 flex-row flex-wrap items-center gap-1.5">
+                        {resolvedSubject ? (
+                          <View className="rounded-full bg-indigo-50 px-2 py-0.5">
+                            <Text className="text-[9px] font-extrabold uppercase text-brand-indigo">
+                              {resolvedSubject}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {assignedToMe ? (
+                          <View className="rounded-full bg-red-50 px-2 py-0.5">
+                            <Text className="text-[9px] font-extrabold uppercase text-brand-crimson">
+                              Assigned To You
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <Text className="text-sm font-extrabold text-brand-ink">
                         {session.title}
                       </Text>
@@ -1087,6 +1277,86 @@ export default function TeacherStudioScreen() {
               <Text className="text-base font-extrabold text-brand-ink">
                 Add Recorded Lecture & PDF Notes
               </Text>
+
+              {batchDefinedSubjects.length > 0 ? (
+                <View className="mt-3">
+                  <Text className="mb-1.5 text-[10px] font-extrabold uppercase text-brand-indigo">
+                    Tap Batch Subject to Select
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 6 }}
+                  >
+                    {batchDefinedSubjects.map((sub) => {
+                      const active =
+                        subject.trim().toLowerCase() === sub.name.toLowerCase();
+                      return (
+                        <Pressable
+                          key={sub.id}
+                          onPress={() => {
+                            setSubject(sub.name);
+                            if (sub.topics[0] && !chapter.trim()) {
+                              setChapter(sub.topics[0]);
+                            }
+                          }}
+                          className={`rounded-full border px-3 py-1 ${
+                            active
+                              ? 'border-brand-indigo bg-brand-indigo'
+                              : 'border-slate-200 bg-slate-50'
+                          }`}
+                        >
+                          <Text
+                            className={`text-[11px] font-extrabold ${
+                              active ? 'text-white' : 'text-slate-700'
+                            }`}
+                          >
+                            {sub.name}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                  {(() => {
+                    const matchedSub = batchDefinedSubjects.find(
+                      (s) =>
+                        s.name.toLowerCase() === subject.trim().toLowerCase(),
+                    );
+                    if (!matchedSub || matchedSub.topics.length === 0) return null;
+                    return (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        className="mt-1.5"
+                        contentContainerStyle={{ gap: 6 }}
+                      >
+                        {matchedSub.topics.map((top) => (
+                          <Pressable
+                            key={top}
+                            onPress={() => setChapter(top)}
+                            className={`rounded-lg border px-2.5 py-0.5 ${
+                              chapter.trim().toLowerCase() === top.toLowerCase()
+                                ? 'border-brand-crimson bg-red-50'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <Text
+                              className={`text-[10px] font-bold ${
+                                chapter.trim().toLowerCase() ===
+                                top.toLowerCase()
+                                  ? 'text-brand-crimson'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              Topic: {top}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </ScrollView>
+                    );
+                  })()}
+                </View>
+              ) : null}
 
               <View className="mt-4 flex-row gap-2.5">
                 <View className="flex-1">
@@ -1341,6 +1611,95 @@ export default function TeacherStudioScreen() {
                 onChangeText={setTestDesc}
               />
 
+              {/* Dynamic Test Category Picker */}
+              <Text className="mb-1.5 mt-3 text-[10px] font-bold uppercase text-brand-muted">
+                Test Category
+              </Text>
+              <View className="flex-row flex-wrap gap-1.5">
+                {TEST_CATEGORY_OPTIONS.map((cat) => {
+                  const selected = testCategory === cat.id;
+                  return (
+                    <Pressable
+                      key={cat.id}
+                      onPress={() => setTestCategory(cat.id)}
+                      className={`rounded-xl border px-3 py-1.5 ${
+                        selected
+                          ? 'border-brand-crimson bg-red-50'
+                          : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-extrabold ${
+                          selected ? 'text-brand-crimson' : 'text-brand-ink'
+                        }`}
+                      >
+                        {cat.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {/* Dynamic Test Subjects Builder (Teacher/Admin Controlled) */}
+              <Text className="mb-1.5 mt-3 text-[10px] font-bold uppercase text-brand-muted">
+                Subjects Included in This Test ({testSubjects.length})
+              </Text>
+              {testSubjects.length > 0 ? (
+                <View className="mb-2 flex-row flex-wrap gap-1.5">
+                  {testSubjects.map((sub) => (
+                    <Pressable
+                      key={sub}
+                      onPress={() =>
+                        setTestSubjects((prev) =>
+                          prev.filter((item) => item !== sub),
+                        )
+                      }
+                      className="flex-row items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1"
+                    >
+                      <Text className="text-[11px] font-extrabold text-brand-indigo">
+                        {sub}
+                      </Text>
+                      <X color="#3730A3" size={11} />
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              <View className="flex-row items-center gap-2">
+                <TextInput
+                  className="flex-1 rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs font-medium text-brand-ink"
+                  placeholder="Add custom subject (e.g. Polity, Thermodynamics)"
+                  placeholderTextColor="#94A3B8"
+                  value={newTestSubjectInput}
+                  onChangeText={setNewTestSubjectInput}
+                  onSubmitEditing={handleAddCustomTestSubject}
+                />
+                <Pressable
+                  onPress={handleAddCustomTestSubject}
+                  className="rounded-xl bg-brand-indigo px-3 py-2"
+                >
+                  <Text className="text-[11px] font-extrabold text-white">
+                    + Add
+                  </Text>
+                </Pressable>
+              </View>
+
+              {/* Featured / Popular Toggle */}
+              <View className="mt-3 flex-row items-center justify-between rounded-2xl bg-slate-50 px-3.5 py-2.5">
+                <View className="flex-1 pr-2">
+                  <Text className="text-xs font-extrabold text-brand-ink">
+                    Feature on Student Home (Popular Test)
+                  </Text>
+                  <Text className="text-[10px] text-brand-muted">
+                    Displays in Popular & Featured Mock Tests with Attempt Now CTA
+                  </Text>
+                </View>
+                <Switch
+                  value={testFeatured}
+                  onValueChange={setTestFeatured}
+                  trackColor={{ false: '#CBD5E1', true: '#D9232D' }}
+                />
+              </View>
+
               <View className="mt-3 flex-row gap-2">
                 <View className="flex-1">
                   <Text className="mb-1 text-[10px] font-bold uppercase text-brand-muted">
@@ -1405,10 +1764,17 @@ export default function TeacherStudioScreen() {
                 >
                   {courseTests.map((t) => {
                     const active = t.id === selectedTestId;
+                    const tMeta = extractTestMetadata(t);
+                    const catMeta = getTestCategoryMeta(tMeta.category);
                     return (
                       <Pressable
                         key={t.id}
-                        onPress={() => setSelectedTestId(t.id)}
+                        onPress={() => {
+                          setSelectedTestId(t.id);
+                          if (tMeta.subjects[0]) {
+                            setQSection(tMeta.subjects[0]);
+                          }
+                        }}
                         className={`rounded-xl border px-3 py-2 ${
                           active
                             ? 'border-brand-crimson bg-red-50'
@@ -1420,7 +1786,8 @@ export default function TeacherStudioScreen() {
                             active ? 'text-brand-crimson' : 'text-brand-ink'
                           }`}
                         >
-                          {t.title}
+                          {tMeta.isFeatured ? '★ ' : ''}
+                          {t.title} ({catMeta.shortLabel})
                         </Text>
                       </Pressable>
                     );
@@ -1432,32 +1799,30 @@ export default function TeacherStudioScreen() {
                 </Text>
 
                 <Text className="mb-1 text-[10px] font-bold uppercase text-brand-muted">
-                  Section Name (Testbook Section Tab)
+                  Question Subject / Section (Dynamic from This Test)
                 </Text>
                 <View className="mb-2 flex-row flex-wrap gap-1.5">
-                  {['General', 'Maths', 'Reasoning', 'GS / GK', 'English'].map(
-                    (sec) => (
-                      <Pressable
-                        key={sec}
-                        onPress={() => setQSection(sec)}
-                        className={`rounded-lg border px-2.5 py-1 ${
+                  {activeQuestionSections.map((sec) => (
+                    <Pressable
+                      key={sec}
+                      onPress={() => setQSection(sec)}
+                      className={`rounded-lg border px-2.5 py-1 ${
+                        qSection === sec
+                          ? 'border-brand-crimson bg-red-50'
+                          : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <Text
+                        className={`text-[11px] font-bold ${
                           qSection === sec
-                            ? 'border-brand-crimson bg-red-50'
-                            : 'border-slate-200 bg-slate-50'
+                            ? 'text-brand-crimson'
+                            : 'text-slate-700'
                         }`}
                       >
-                        <Text
-                          className={`text-[11px] font-bold ${
-                            qSection === sec
-                              ? 'text-brand-crimson'
-                              : 'text-slate-700'
-                          }`}
-                        >
-                          {sec}
-                        </Text>
-                      </Pressable>
-                    ),
-                  )}
+                        {sec}
+                      </Text>
+                    </Pressable>
+                  ))}
                 </View>
                 <TextInput
                   className="mb-2.5 rounded-xl border border-brand-border bg-slate-50 px-3.5 py-2 text-xs font-semibold text-brand-ink"

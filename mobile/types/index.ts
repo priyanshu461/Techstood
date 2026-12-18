@@ -44,6 +44,13 @@ export interface Course {
   thumbnail_url: string | null;
   price: number;
   validity_days?: number | null;
+  subjects_json?: Array<{
+    id?: string;
+    name: string;
+    topics?: string[];
+    teacherId?: string | null;
+    teacherName?: string | null;
+  }> | null;
   teacher_id: string;
   is_published: boolean;
   created_at: string;
@@ -57,6 +64,8 @@ export interface LiveSession {
   livekit_room_name: string | null;
   stream_provider?: StreamProvider;
   youtube_video_id?: string | null;
+  subject_name?: string | null;
+  assigned_teacher_id?: string | null;
   scheduled_at: string;
   status: LiveSessionStatus;
   recording_url: string | null;
@@ -131,6 +140,8 @@ export interface SessionAttendance {
   user?: Pick<Profile, 'full_name' | 'email' | 'role'> | null;
 }
 
+export type MockTestCategory = 'topic' | 'chapter' | 'sectional' | 'full';
+
 export interface MockTest {
   id: string;
   course_id: string;
@@ -139,6 +150,9 @@ export interface MockTest {
   duration_minutes: number;
   positive_marks: number;
   negative_marks: number;
+  category?: MockTestCategory | null;
+  subjects_json?: string[] | null;
+  is_featured?: boolean | null;
   is_published: boolean;
   created_by: string | null;
   created_at: string;

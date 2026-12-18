@@ -34,6 +34,7 @@ import {
 import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import { api } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
+import { extractTestMetadata, getTestCategoryMeta } from '@/lib/testConfig';
 import {
   parseMockQuestion,
   type ExamLanguage,
@@ -70,6 +71,7 @@ interface TestAnalyticsResponse {
     { attemptedCount: number; correctCount: number; correctPct: number }
   >;
   userAttempts: MockAttempt[];
+  reviewQuestions?: MockQuestion[];
 }
 
 const formatTimer = (seconds: number): string => {
@@ -140,6 +142,13 @@ export default function MockTestExamScreen() {
         `/api/tests/${id}/analytics`,
       );
       setAnalytics(res);
+      if (Array.isArray(res.reviewQuestions) && res.reviewQuestions.length > 0) {
+        const parsedReview = res.reviewQuestions.map(parseMockQuestion);
+        setAllQuestions(parsedReview);
+        setExamQuestions((prev) =>
+          prev.some((q) => !q.correctOption) ? parsedReview : prev,
+        );
+      }
     } catch {
       // ignore if backend unavailable offline
     }
@@ -149,6 +158,26 @@ export default function MockTestExamScreen() {
     if (!testId) return;
     setLoading(true);
     try {
+      try {
+        const examRes = await api.get<{
+          test: MockTest;
+          questions: MockQuestion[];
+          latestAttempt: MockAttempt | null;
+        }>(`/api/tests/${testId}/exam`);
+
+        const parsedQuestions = (examRes.questions ?? []).map(parseMockQuestion);
+        setTest(examRes.test ?? null);
+        setAllQuestions(parsedQuestions);
+        setExamQuestions(parsedQuestions);
+        setLatestAttempt(examRes.latestAttempt ?? null);
+        if (examRes.test?.id) {
+          void fetchAnalytics(examRes.test.id);
+        }
+        return;
+      } catch {
+        // Fallback only for teacher/admin preview if backend temporarily unreachable
+      }
+
       const [{ data: testRow }, { data: questionRows }, attemptRes] =
         await Promise.all([
           supabase
@@ -214,51 +243,35 @@ export default function MockTestExamScreen() {
       setSubmitModalOpen(false);
 
       try {
-        let correct = 0;
-        let wrong = 0;
-        for (const q of targetQuestions) {
-          const picked = finalAnswers[q.id];
-          if (!picked) continue;
-          if (picked === q.correctOption) {
-            correct += 1;
-          } else {
-            wrong += 1;
-          }
+        const submitRes = await api.post<{
+          attempt: MockAttempt;
+          gradedQuestions: MockQuestion[];
+        }>(`/api/tests/${test.id}/submit`, {
+          answers: finalAnswers,
+          timeTakenSeconds: elapsedSecs,
+          questionIds: targetQuestions.map((q) => q.id),
+        });
+
+        const parsedGraded = (submitRes.gradedQuestions ?? []).map(
+          parseMockQuestion,
+        );
+        if (parsedGraded.length > 0) {
+          setAllQuestions(parsedGraded);
+          const subsetIds = new Set(targetQuestions.map((q) => q.id));
+          setExamQuestions(parsedGraded.filter((q) => subsetIds.has(q.id)));
         }
 
-        const attempted = correct + wrong;
-        const pos = Number(test.positive_marks);
-        const neg = Number(test.negative_marks);
-        const score = Math.round((correct * pos - wrong * neg) * 100) / 100;
-        const accuracy =
-          attempted > 0
-            ? Math.round((correct / attempted) * 10000) / 100
-            : 0;
-
-        const { data: savedAttempt, error } = await supabase
-          .from('mock_attempts')
-          .insert({
-            test_id: test.id,
-            user_id: profile.id,
-            answers_json: finalAnswers,
-            score,
-            accuracy,
-            time_taken_seconds: elapsedSecs,
-          })
-          .select('*')
-          .single<MockAttempt>();
-
-        if (error) {
-          Alert.alert('Submit Error', error.message);
-          submittedRef.current = false;
-          return;
-        }
-
-        setLatestAttempt(savedAttempt);
+        setLatestAttempt(submitRes.attempt);
         setTimeTakenSeconds(elapsedSecs);
         setScorecardTab('analysis');
         setPhase('scorecard');
         await fetchAnalytics(test.id);
+      } catch (err) {
+        Alert.alert(
+          'Submit Error',
+          err instanceof Error ? err.message : 'Unable to submit mock test.',
+        );
+        submittedRef.current = false;
       } finally {
         setSubmitting(false);
       }
@@ -504,6 +517,8 @@ export default function MockTestExamScreen() {
   // STAGE 1: OFFICIAL TESTBOOK GENERAL INSTRUCTIONS & DECLARATION
   // --------------------------------------------------------------------------
   if (phase === 'instructions') {
+    const testMeta = extractTestMetadata(test);
+    const catMeta = getTestCategoryMeta(testMeta.category);
     const sectionsSummary = allQuestions.reduce<Record<string, number>>(
       (acc, q) => {
         acc[q.sectionName] = (acc[q.sectionName] ?? 0) + 1;
@@ -527,7 +542,7 @@ export default function MockTestExamScreen() {
             </Pressable>
             <View className="flex-1">
               <Text className="text-[10px] font-extrabold uppercase tracking-wider text-brand-crimson">
-                TechStood Official CBT Series
+                TechStood Official CBT Series • {catMeta.label}
               </Text>
               <Text
                 numberOfLines={1}
@@ -546,15 +561,22 @@ export default function MockTestExamScreen() {
           <View className="mx-auto w-full max-w-4xl">
             {/* Hero Pattern Summary */}
             <View className="rounded-3xl bg-brand-indigo p-5 shadow-sm">
-              <Text className="text-[10px] font-extrabold uppercase tracking-wider text-brand-saffron">
-                General Exam Instructions
-              </Text>
+              <View className="mb-1.5 flex-row flex-wrap items-center gap-1.5">
+                <Text className="text-[10px] font-extrabold uppercase tracking-wider text-brand-saffron">
+                  General Exam Instructions • {catMeta.label}
+                </Text>
+              </View>
               <Text className="mt-1 text-xl font-extrabold text-white">
                 {test.title}
               </Text>
-              {test.description ? (
+              {testMeta.cleanDescription ? (
                 <Text className="mt-1.5 text-xs leading-5 text-slate-300">
-                  {test.description}
+                  {testMeta.cleanDescription}
+                </Text>
+              ) : null}
+              {testMeta.subjects.length > 0 ? (
+                <Text className="mt-1.5 text-[11px] font-bold text-amber-300">
+                  Subjects: {testMeta.subjects.join(' • ')}
                 </Text>
               ) : null}
 

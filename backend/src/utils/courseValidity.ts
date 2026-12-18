@@ -1,4 +1,5 @@
 const VALIDITY_TAG_RE = /\s*\[VALIDITY_DAYS:(\d+)\]\s*/gi;
+const COURSE_META_RE = /\s*\[COURSE_META\]([\s\S]*?)\[\/COURSE_META\]\s*/gi;
 
 export const extractValidityDays = (course: {
   validity_days?: number | null;
@@ -19,7 +20,10 @@ export const extractValidityDays = (course: {
 };
 
 export const stripValidityTag = (description: string | null | undefined): string =>
-  (description ?? '').replace(VALIDITY_TAG_RE, ' ').trim();
+  (description ?? '')
+    .replace(COURSE_META_RE, ' ')
+    .replace(VALIDITY_TAG_RE, ' ')
+    .trim();
 
 export const computeEnrollmentExpiryIso = (
   validityDays: number,

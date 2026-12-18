@@ -8,6 +8,7 @@ export const VALIDITY_PRESETS = [
 ] as const;
 
 const VALIDITY_TAG_RE = /\s*\[VALIDITY_DAYS:(\d+)\]\s*/gi;
+const COURSE_META_RE = /\s*\[COURSE_META\]([\s\S]*?)\[\/COURSE_META\]\s*/gi;
 
 export const extractValidityFromCourse = (course: {
   validity_days?: number | null;
@@ -15,7 +16,10 @@ export const extractValidityFromCourse = (course: {
 }): { validityDays: number; cleanDescription: string } => {
   const rawDesc = course.description ?? '';
   const match = rawDesc.match(/\[VALIDITY_DAYS:(\d+)\]/i);
-  const cleanDescription = rawDesc.replace(VALIDITY_TAG_RE, ' ').trim();
+  const cleanDescription = rawDesc
+    .replace(COURSE_META_RE, ' ')
+    .replace(VALIDITY_TAG_RE, ' ')
+    .trim();
 
   if (
     typeof course.validity_days === 'number' &&
