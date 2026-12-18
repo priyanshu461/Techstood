@@ -26,6 +26,7 @@ export interface Course {
   description: string | null;
   thumbnail_url: string | null;
   price: number;
+  validity_days?: number | null;
   teacher_id: string;
   is_published: boolean;
   created_at: string;
@@ -40,6 +41,7 @@ export interface Enrollment {
   coupon_code: string | null;
   paid_amount: number | null;
   enrolled_at: string;
+  expires_at?: string | null;
 }
 
 export interface LiveSession {

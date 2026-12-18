@@ -52,6 +52,12 @@ import {
 } from 'lucide-react-native';
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { api } from '@/lib/api';
+import {
+  VALIDITY_PRESETS,
+  attachValidityTagFallback,
+  extractValidityFromCourse,
+  formatValidityLabel,
+} from '@/lib/courseValidity';
 import { uploadImageAssetToBucket } from '@/lib/storageUpload';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -138,6 +144,7 @@ export default function HomeScreen() {
   const [batchTitle, setBatchTitle] = useState('');
   const [batchDesc, setBatchDesc] = useState('');
   const [batchPrice, setBatchPrice] = useState('0');
+  const [batchValidityDays, setBatchValidityDays] = useState('365');
   const [batchThumb, setBatchThumb] = useState('');
   const [assignedTeacherId, setAssignedTeacherId] = useState('');
   const [batchPublished, setBatchPublished] = useState(true);
@@ -269,7 +276,7 @@ export default function HomeScreen() {
           supabase
             .from('courses')
             .select(
-              'id, title, description, thumbnail_url, price, teacher_id, is_published, created_at, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
+              '*, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
             )
             .order('created_at', { ascending: false }),
           supabase
@@ -437,7 +444,7 @@ export default function HomeScreen() {
         supabase
           .from('courses')
           .select(
-            'id, title, description, thumbnail_url, price, teacher_id, is_published, created_at, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
+            '*, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
           )
           .eq('is_published', true)
           .order('created_at', { ascending: false }),
@@ -624,6 +631,7 @@ export default function HomeScreen() {
     setBatchTitle('');
     setBatchDesc('');
     setBatchPrice('0');
+    setBatchValidityDays('365');
     setBatchThumb('');
     setAssignedTeacherId(teachersList[0]?.id ?? profile?.id ?? '');
     setBatchPublished(true);
@@ -631,10 +639,12 @@ export default function HomeScreen() {
   };
 
   const openEditBatchModal = (course: Course) => {
+    const { validityDays, cleanDescription } = extractValidityFromCourse(course);
     setEditingCourseId(course.id);
     setBatchTitle(course.title);
-    setBatchDesc(course.description ?? '');
+    setBatchDesc(cleanDescription);
     setBatchPrice(String(course.price));
+    setBatchValidityDays(String(validityDays));
     setBatchThumb(course.thumbnail_url ?? '');
     setAssignedTeacherId(course.teacher_id);
     setBatchPublished(course.is_published);
@@ -651,6 +661,14 @@ export default function HomeScreen() {
       Alert.alert('Invalid Price', 'Enter a valid numeric fee (0 or more).');
       return;
     }
+    const parsedValidity = Math.floor(Number(batchValidityDays || 0));
+    if (Number.isNaN(parsedValidity) || parsedValidity < 0) {
+      Alert.alert(
+        'Invalid Validity',
+        'Enter validity in days (0 for Lifetime, or 30, 180, 365...).',
+      );
+      return;
+    }
     if (!assignedTeacherId) {
       Alert.alert(
         'Assign Teacher',
@@ -659,39 +677,54 @@ export default function HomeScreen() {
       return;
     }
 
+    const cleanDesc = extractValidityFromCourse({
+      description: batchDesc.trim(),
+    }).cleanDescription;
+
     setSavingBatch(true);
     try {
-      if (editingCourseId) {
-        const { error } = await supabase
-          .from('courses')
-          .update({
-            title: batchTitle.trim(),
-            description: batchDesc.trim() || null,
-            price: numericPrice,
-            thumbnail_url: batchThumb.trim() || null,
-            teacher_id: assignedTeacherId,
-            is_published: batchPublished,
-          })
-          .eq('id', editingCourseId);
+      const payload = {
+        title: batchTitle.trim(),
+        description: cleanDesc || null,
+        price: numericPrice,
+        validity_days: parsedValidity,
+        thumbnail_url: batchThumb.trim() || null,
+        teacher_id: assignedTeacherId,
+        is_published: batchPublished,
+      };
 
-        if (error) {
-          Alert.alert('Update Failed', error.message);
-          return;
-        }
-      } else {
-        const { error } = await supabase.from('courses').insert({
+      const runWrite = async (data: Record<string, unknown>) =>
+        editingCourseId
+          ? await supabase
+              .from('courses')
+              .update(data)
+              .eq('id', editingCourseId)
+          : await supabase.from('courses').insert(data);
+
+      let { error } = await runWrite(payload);
+
+      // Graceful fallback if courses.validity_days column hasn't been migrated yet
+      if (
+        error?.message?.includes('validity_days') ||
+        error?.message?.includes('schema cache')
+      ) {
+        const fallbackPayload = {
           title: batchTitle.trim(),
-          description: batchDesc.trim() || null,
+          description: attachValidityTagFallback(cleanDesc, parsedValidity),
           price: numericPrice,
           thumbnail_url: batchThumb.trim() || null,
           teacher_id: assignedTeacherId,
           is_published: batchPublished,
-        });
+        };
+        ({ error } = await runWrite(fallbackPayload));
+      }
 
-        if (error) {
-          Alert.alert('Create Failed', error.message);
-          return;
-        }
+      if (error) {
+        Alert.alert(
+          editingCourseId ? 'Update Failed' : 'Create Failed',
+          error.message,
+        );
+        return;
       }
 
       setBatchModalOpen(false);
@@ -1149,8 +1182,11 @@ export default function HomeScreen() {
                                   {Number(course.price) === 0
                                     ? 'FREE'
                                     : `₹${Number(course.price).toLocaleString('en-IN')}`}{' '}
-                                  • Assigned:{' '}
-                                  {course.teacher?.full_name || 'Unassigned'}
+                                  •{' '}
+                                  {formatValidityLabel(
+                                    extractValidityFromCourse(course).validityDays,
+                                  )}{' '}
+                                  • {course.teacher?.full_name || 'Unassigned'}
                                 </Text>
                               </View>
                               <View className="flex-row items-center gap-1.5">
@@ -1786,6 +1822,43 @@ export default function HomeScreen() {
                 keyboardType="numeric"
                 value={batchPrice}
                 onChangeText={setBatchPrice}
+              />
+
+              <Text className="mb-1.5 text-xs font-bold uppercase text-brand-muted">
+                Batch Validity (Days • 0 = Lifetime)
+              </Text>
+              <View className="mb-2 flex-row flex-wrap gap-1.5">
+                {VALIDITY_PRESETS.map((preset) => {
+                  const active =
+                    String(preset.days) === String(batchValidityDays).trim();
+                  return (
+                    <Pressable
+                      key={preset.label}
+                      onPress={() => setBatchValidityDays(String(preset.days))}
+                      className={`rounded-xl border px-3 py-1.5 ${
+                        active
+                          ? 'border-brand-crimson bg-red-50'
+                          : 'border-brand-border bg-slate-50'
+                      }`}
+                    >
+                      <Text
+                        className={`text-xs font-extrabold ${
+                          active ? 'text-brand-crimson' : 'text-brand-ink'
+                        }`}
+                      >
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <TextInput
+                className="mb-3 rounded-2xl border border-brand-border bg-slate-50 px-4 py-2.5 text-sm font-bold text-brand-ink"
+                keyboardType="numeric"
+                placeholder="Custom days (e.g. 365, or 0 for Lifetime)"
+                placeholderTextColor="#94A3B8"
+                value={batchValidityDays}
+                onChangeText={setBatchValidityDays}
               />
 
               <Text className="mb-1 text-xs font-bold uppercase text-brand-muted">
@@ -2625,7 +2698,7 @@ export default function HomeScreen() {
               {
                 label: 'My Batches',
                 sub: 'Enrolled courses',
-                href: '/(tabs)/batches',
+                href: '/batches',
                 icon: BookOpen,
                 bg: 'bg-indigo-50',
                 color: '#4F46E5',
@@ -2633,7 +2706,7 @@ export default function HomeScreen() {
               {
                 label: 'Offline PDFs',
                 sub: 'Saved notes',
-                href: '/(tabs)/notes',
+                href: '/notes',
                 icon: Download,
                 bg: 'bg-emerald-50',
                 color: '#059669',
@@ -2789,6 +2862,8 @@ export default function HomeScreen() {
                 const isEnrolled = enrolledIds.has(course.id);
                 const isFree = Number(course.price) === 0;
                 const totalLessons = lessonCounts[course.id] ?? 0;
+                const { validityDays, cleanDescription } =
+                  extractValidityFromCourse(course);
                 return (
                   <Pressable
                     key={course.id}
@@ -2836,12 +2911,12 @@ export default function HomeScreen() {
                       >
                         {course.title}
                       </Text>
-                      {course.description ? (
+                      {cleanDescription ? (
                         <Text
                           numberOfLines={2}
                           className="mt-1 text-xs leading-5 text-brand-muted"
                         >
-                          {course.description}
+                          {cleanDescription}
                         </Text>
                       ) : null}
 
@@ -2854,7 +2929,8 @@ export default function HomeScreen() {
                         </View>
                         <Text className="text-xs font-bold text-brand-muted">
                           {totalLessons}{' '}
-                          {totalLessons === 1 ? 'Lesson' : 'Lessons'}
+                          {totalLessons === 1 ? 'Lesson' : 'Lessons'} •{' '}
+                          {formatValidityLabel(validityDays)}
                         </Text>
                       </View>
 

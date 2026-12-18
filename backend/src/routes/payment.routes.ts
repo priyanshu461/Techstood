@@ -6,6 +6,57 @@ import { getRazorpayInstance } from '../config/razorpay.js';
 import { supabaseAdmin } from '../config/supabase.js';
 import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import type { Coupon, Course } from '../types/index.js';
+import {
+  computeEnrollmentExpiryIso,
+  extractValidityDays,
+  isEnrollmentActiveAndValid,
+} from '../utils/courseValidity.js';
+
+const upsertEnrollmentWithValidity = async (params: {
+  userId: string;
+  courseId: string;
+  paymentId: string;
+  couponCode: string | null;
+  paidAmount: number | null;
+}) => {
+  const { data: courseRow } = await supabaseAdmin
+    .from('courses')
+    .select('*')
+    .eq('id', params.courseId)
+    .maybeSingle<Course>();
+
+  const validityDays = courseRow ? extractValidityDays(courseRow) : 365;
+  const nowIso = new Date().toISOString();
+  const expiresAt = computeEnrollmentExpiryIso(validityDays);
+
+  const basePayload = {
+    user_id: params.userId,
+    course_id: params.courseId,
+    payment_id: params.paymentId,
+    coupon_code: params.couponCode,
+    paid_amount: params.paidAmount,
+    status: 'active',
+    enrolled_at: nowIso,
+  };
+
+  let { error } = await supabaseAdmin
+    .from('enrollments')
+    .upsert(
+      { ...basePayload, expires_at: expiresAt },
+      { onConflict: 'user_id,course_id' },
+    );
+
+  if (
+    error?.message?.includes('expires_at') ||
+    error?.message?.includes('schema cache')
+  ) {
+    ({ error } = await supabaseAdmin
+      .from('enrollments')
+      .upsert(basePayload, { onConflict: 'user_id,course_id' }));
+  }
+
+  return error;
+};
 
 export const paymentRouter = Router();
 
@@ -174,9 +225,9 @@ paymentRouter.post(
 
       const { data: course, error: courseErr } = await supabaseAdmin
         .from('courses')
-        .select('id, title, price, is_published')
+        .select('*')
         .eq('id', courseId)
-        .single<Pick<Course, 'id' | 'title' | 'price' | 'is_published'>>();
+        .single<Course>();
 
       if (courseErr || !course || !course.is_published) {
         res.status(404).json({ error: 'Published course not found' });
@@ -185,13 +236,22 @@ paymentRouter.post(
 
       const { data: existingEnrollment } = await supabaseAdmin
         .from('enrollments')
-        .select('id')
+        .select('*')
         .eq('user_id', user.id)
         .eq('course_id', course.id)
         .eq('status', 'active')
-        .maybeSingle();
+        .maybeSingle<{ status: string; enrolled_at: string; expires_at?: string | null }>();
 
-      if (existingEnrollment) {
+      if (
+        existingEnrollment &&
+        isEnrollmentActiveAndValid({
+          status: existingEnrollment.status,
+          enrolled_at: existingEnrollment.enrolled_at,
+          expires_at: existingEnrollment.expires_at,
+          courseValidityDays: course.validity_days,
+          courseDescription: course.description,
+        })
+      ) {
         res.status(409).json({ error: 'Already enrolled in this batch' });
         return;
       }
@@ -214,21 +274,15 @@ paymentRouter.post(
 
       // Instant free enrollment when batch fee is 0 or 100% coupon discount applies
       if (amountPaise === 0) {
-        const { error: freeEnrollErr } = await supabaseAdmin
-          .from('enrollments')
-          .upsert(
-            {
-              user_id: user.id,
-              course_id: course.id,
-              payment_id: appliedCoupon
-                ? `coupon_${appliedCoupon.code}_${Date.now()}`
-                : `free_${Date.now()}`,
-              coupon_code: appliedCoupon?.code ?? null,
-              paid_amount: 0,
-              status: 'active',
-            },
-            { onConflict: 'user_id,course_id' },
-          );
+        const freeEnrollErr = await upsertEnrollmentWithValidity({
+          userId: user.id,
+          courseId: course.id,
+          paymentId: appliedCoupon
+            ? `coupon_${appliedCoupon.code}_${Date.now()}`
+            : `free_${Date.now()}`,
+          couponCode: appliedCoupon?.code ?? null,
+          paidAmount: 0,
+        });
 
         if (freeEnrollErr) {
           throw freeEnrollErr;
@@ -366,19 +420,13 @@ paymentRouter.post(
         }
       }
 
-      const { error: enrollErr } = await supabaseAdmin
-        .from('enrollments')
-        .upsert(
-          {
-            user_id: req.user!.id,
-            course_id: courseId,
-            payment_id: razorpayPaymentId,
-            coupon_code: appliedCode,
-            paid_amount: paidAmount,
-            status: 'active',
-          },
-          { onConflict: 'user_id,course_id' },
-        );
+      const enrollErr = await upsertEnrollmentWithValidity({
+        userId: req.user!.id,
+        courseId,
+        paymentId: razorpayPaymentId,
+        couponCode: appliedCode,
+        paidAmount,
+      });
 
       if (enrollErr) {
         throw enrollErr;
@@ -461,17 +509,13 @@ paymentRouter.post(
               : null;
 
         if (userId && courseId && payment?.id) {
-          await supabaseAdmin.from('enrollments').upsert(
-            {
-              user_id: userId,
-              course_id: courseId,
-              payment_id: payment.id,
-              coupon_code: couponCode,
-              paid_amount: paidAmount,
-              status: 'active',
-            },
-            { onConflict: 'user_id,course_id' },
-          );
+          await upsertEnrollmentWithValidity({
+            userId,
+            courseId,
+            paymentId: payment.id,
+            couponCode,
+            paidAmount,
+          });
 
           await incrementCouponUsageSafe(couponCode);
         }

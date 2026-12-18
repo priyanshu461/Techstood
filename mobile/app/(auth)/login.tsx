@@ -482,7 +482,7 @@ export default function LoginScreen() {
 
               <View className="mt-6 flex-row items-center justify-center gap-1.5">
                 <Text className="text-xs text-slate-500">New to TechStood?</Text>
-                <Link href="/(auth)/signup" asChild>
+                <Link href={"/signup" as Href} asChild>
                   <Pressable>
                     <Text className="text-xs font-extrabold text-brand-crimson">
                       Create Student Account

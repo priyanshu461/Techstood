@@ -1,0 +1,11 @@
+.git
+desktop/
+backend/dist/
+backend/web-app/
+mobile/dist/
+mobile/.tmp-*
+*.apk
+*.aab
+*.exe
+*.blockmap
+TECHSTOOD_*.md

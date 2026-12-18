@@ -40,11 +40,18 @@ import {
 } from 'lucide-react-native';
 import { api } from '@/lib/api';
 import {
+  extractValidityFromCourse,
+  formatValidityLabel,
+  getEnrollmentValidityInfo,
+  type EnrollmentValidityInfo,
+} from '@/lib/courseValidity';
+import {
   downloadLessonPdf,
   getDownloadedNotes,
   openOrSharePdf,
   type DownloadedNoteItem,
 } from '@/lib/notesStorage';
+import { extractYouTubeVideoId } from '@/lib/youtube';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
@@ -90,11 +97,16 @@ interface AppliedCoupon {
 }
 
 export default function CourseDetailScreen() {
-  const { courseId } = useLocalSearchParams<{ courseId: string }>();
+  const { courseId, tab: paramTab } = useLocalSearchParams<{
+    courseId: string;
+    tab?: string;
+  }>();
   const router = useRouter();
   const profile = useAuthStore((s) => s.profile);
 
   const [course, setCourse] = useState<Course | null>(null);
+  const [validityInfo, setValidityInfo] =
+    useState<EnrollmentValidityInfo | null>(null);
   const [coTeachers, setCoTeachers] = useState<CourseTeacher[]>([]);
   const [sessions, setSessions] = useState<LiveSession[]>([]);
   const [curriculum, setCurriculum] = useState<CurriculumPreviewItem[]>([]);
@@ -117,8 +129,23 @@ export default function CourseDetailScreen() {
     Record<string, DownloadedNoteItem>
   >({});
 
-  const [activeTab, setActiveTab] = useState<BatchTab>('live');
+  const initialTab: BatchTab =
+    paramTab === 'recorded' ||
+    paramTab === 'notes' ||
+    paramTab === 'tests' ||
+    paramTab === 'doubts' ||
+    paramTab === 'announcements'
+      ? paramTab
+      : 'live';
+  const [activeTab, setActiveTab] = useState<BatchTab>(initialTab);
   const [isEnrolled, setIsEnrolled] = useState(false);
+
+  // Attach Live Recording modal (Faculty / Admin)
+  const [attachSession, setAttachSession] = useState<LiveSession | null>(null);
+  const [attachYoutubeUrl, setAttachYoutubeUrl] = useState('');
+  const [attachVideoAsset, setAttachVideoAsset] =
+    useState<DocumentPicker.DocumentPickerAsset | null>(null);
+  const [uploadingReplay, setUploadingReplay] = useState(false);
   const [loading, setLoading] = useState(true);
   const [checkingOut, setCheckingOut] = useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
@@ -175,7 +202,7 @@ export default function CourseDetailScreen() {
         supabase
           .from('courses')
           .select(
-            'id, title, description, thumbnail_url, price, teacher_id, is_published, created_at, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
+            '*, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url)',
           )
           .eq('id', courseId)
           .single(),
@@ -202,11 +229,15 @@ export default function CourseDetailScreen() {
         profile?.id
           ? supabase
               .from('enrollments')
-              .select('id')
+              .select('*')
               .eq('user_id', profile.id)
               .eq('course_id', courseId)
               .eq('status', 'active')
-              .maybeSingle()
+              .maybeSingle<{
+                id: string;
+                enrolled_at: string;
+                expires_at?: string | null;
+              }>()
           : Promise.resolve({ data: null }),
         profile?.id
           ? supabase
@@ -255,7 +286,23 @@ export default function CourseDetailScreen() {
       }
       setDownloadedNotes(notesMap);
 
-      const enrolled = Boolean(enrollRes.data);
+      const enrollRow = enrollRes.data as {
+        id: string;
+        enrolled_at?: string;
+        expires_at?: string | null;
+      } | null;
+      const computedValidity =
+        enrollRow && loadedCourse
+          ? getEnrollmentValidityInfo({
+              courseValidityDays: loadedCourse.validity_days,
+              courseDescription: loadedCourse.description,
+              enrolledAt: enrollRow.enrolled_at,
+              expiresAt: enrollRow.expires_at,
+            })
+          : null;
+      setValidityInfo(computedValidity);
+
+      const enrolled = Boolean(enrollRow && !computedValidity?.isExpired);
       setIsEnrolled(enrolled);
 
       const canViewFullBatch =
@@ -653,6 +700,79 @@ export default function CourseDetailScreen() {
     }
   };
 
+  const handlePickReplayVideo = async () => {
+    const res = await DocumentPicker.getDocumentAsync({
+      type: ['video/mp4', 'video/webm', 'video/*'],
+      copyToCacheDirectory: true,
+    });
+    if (!res.canceled && res.assets[0]) {
+      setAttachVideoAsset(res.assets[0]);
+    }
+  };
+
+  const handleSaveSessionReplay = async () => {
+    if (!attachSession || !course) return;
+    const ytId = attachYoutubeUrl.trim()
+      ? extractYouTubeVideoId(attachYoutubeUrl.trim())
+      : null;
+
+    if (!ytId && !attachVideoAsset) {
+      Alert.alert(
+        'Recording Required',
+        'Pick an MP4/WebM video file or paste a valid YouTube replay URL/ID.',
+      );
+      return;
+    }
+
+    setUploadingReplay(true);
+    try {
+      let recordingPath: string | undefined;
+      if (attachVideoAsset) {
+        const uploadMeta = await api.post<{
+          storagePath: string;
+          signedUrl: string;
+        }>('/api/videos/upload-url', {
+          courseId: course.id,
+          fileName: attachVideoAsset.name || 'class_recording.mp4',
+        });
+        const fileResp = await fetch(attachVideoAsset.uri);
+        const blob = await fileResp.blob();
+        const putResp = await fetch(uploadMeta.signedUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': attachVideoAsset.mimeType || 'video/mp4',
+          },
+          body: blob,
+        });
+        if (!putResp.ok) {
+          throw new Error(`Upload failed (HTTP ${putResp.status})`);
+        }
+        recordingPath = uploadMeta.storagePath;
+      }
+
+      await api.post(`/api/livekit/sessions/${attachSession.id}/recording`, {
+        ...(recordingPath ? { recordingPath } : {}),
+        ...(ytId ? { youtubeVideoId: ytId } : {}),
+      });
+
+      setAttachSession(null);
+      setAttachYoutubeUrl('');
+      setAttachVideoAsset(null);
+      await loadCourseDetails();
+      Alert.alert(
+        'Recording Published!',
+        'Students can now watch this class in Completed Classes and Recorded Lectures.',
+      );
+    } catch (err) {
+      Alert.alert(
+        'Attach Failed',
+        err instanceof Error ? err.message : 'Unable to save recording.',
+      );
+    } finally {
+      setUploadingReplay(false);
+    }
+  };
+
   const liveNowList = useMemo(
     () => sessions.filter((s) => s.status === 'live'),
     [sessions],
@@ -748,11 +868,18 @@ export default function CourseDetailScreen() {
                   Faculty: {facultyLabel}
                 </Text>
               </View>
-              <View className="flex-row items-center gap-1 rounded-full bg-emerald-500/20 px-3 py-1">
-                <CalendarCheck color="#34D399" size={13} />
-                <Text className="text-[11px] font-extrabold text-emerald-300">
-                  {attendedSessionIds.size}/{sessions.length} Attended
-                </Text>
+              <View className="items-end gap-1">
+                <View className="flex-row items-center gap-1 rounded-full bg-emerald-500/20 px-3 py-1">
+                  <CalendarCheck color="#34D399" size={13} />
+                  <Text className="text-[11px] font-extrabold text-emerald-300">
+                    {attendedSessionIds.size}/{sessions.length} Attended
+                  </Text>
+                </View>
+                {validityInfo ? (
+                  <Text className="text-[10px] font-bold text-brand-saffron">
+                    {validityInfo.badgeText}
+                  </Text>
+                ) : null}
               </View>
             </View>
           </View>
@@ -941,34 +1068,75 @@ export default function CourseDetailScreen() {
                       </Text>
                       {completedList.map((s) => {
                         const attended = attendedSessionIds.has(s.id);
+                        const hasReplay = Boolean(
+                          s.recording_url ||
+                            (s.stream_provider === 'youtube' &&
+                              s.youtube_video_id),
+                        );
                         return (
                           <View
                             key={s.id}
                             className="mb-2.5 flex-row items-center justify-between rounded-2xl border border-brand-border bg-white p-4"
                           >
                             <View className="flex-1 pr-3">
-                              <Text className="text-sm font-bold text-brand-ink">
-                                {s.title}
-                              </Text>
+                              <View className="flex-row items-center gap-1.5">
+                                <Text className="text-sm font-bold text-brand-ink">
+                                  {s.title}
+                                </Text>
+                                {attended ? (
+                                  <View className="rounded-full bg-emerald-50 px-2 py-0.5">
+                                    <Text className="text-[9px] font-extrabold uppercase text-brand-success">
+                                      Attended
+                                    </Text>
+                                  </View>
+                                ) : null}
+                              </View>
                               <Text className="mt-0.5 text-[11px] text-brand-muted">
-                                {new Date(s.scheduled_at).toLocaleDateString()}
+                                {new Date(s.scheduled_at).toLocaleDateString()} •{' '}
+                                {hasReplay
+                                  ? 'Recording Ready'
+                                  : 'Completed Class'}
                               </Text>
                             </View>
-                            <View
-                              className={`rounded-full px-2.5 py-1 ${
-                                attended ? 'bg-emerald-50' : 'bg-slate-100'
-                              }`}
-                            >
-                              <Text
-                                className={`text-[10px] font-extrabold uppercase ${
-                                  attended
-                                    ? 'text-brand-success'
-                                    : 'text-brand-muted'
-                                }`}
+
+                            {hasReplay ? (
+                              <Pressable
+                                onPress={() =>
+                                  router.push({
+                                    pathname: '/course/player',
+                                    params: {
+                                      sessionId: s.id,
+                                      courseId: course.id,
+                                    },
+                                  })
+                                }
+                                className="flex-row items-center gap-1.5 rounded-xl bg-brand-crimson px-3.5 py-2"
                               >
-                                {attended ? 'Attended ✓' : 'Ended'}
-                              </Text>
-                            </View>
+                                <PlayCircle color="#FFFFFF" size={14} />
+                                <Text className="text-xs font-extrabold text-white">
+                                  Watch Replay
+                                </Text>
+                              </Pressable>
+                            ) : isFacultyMember ? (
+                              <Pressable
+                                onPress={() => {
+                                  setAttachSession(s);
+                                  setAttachYoutubeUrl('');
+                                  setAttachVideoAsset(null);
+                                }}
+                                className="rounded-xl border border-brand-border bg-slate-50 px-3 py-2"
+                              >
+                                <Text className="text-[11px] font-extrabold text-brand-indigo">
+                                  + Attach Replay
+                                </Text>
+                              </Pressable>
+                            ) : (
+                              <View className="rounded-full bg-slate-100 px-2.5 py-1">
+                                <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
+                                  Ended
+                                </Text>
+                              </View>
+                            )}
                           </View>
                         );
                       })}
@@ -1704,7 +1872,11 @@ export default function CourseDetailScreen() {
                 <>
                   <CreditCard color="#FFFFFF" size={16} />
                   <Text className="text-sm font-extrabold uppercase tracking-wider text-white">
-                    {effectivePrice === 0 ? 'Enroll Free Now' : 'Enroll Now'}
+                    {validityInfo?.isExpired
+                      ? 'Renew Batch'
+                      : effectivePrice === 0
+                        ? 'Enroll Free Now'
+                        : `Enroll (${formatValidityLabel(extractValidityFromCourse(course).validityDays)})`}
                   </Text>
                 </>
               )}
@@ -1712,6 +1884,70 @@ export default function CourseDetailScreen() {
           </View>
         </>
       )}
+
+      {/* Attach Recording Modal for Ended Live Class (Faculty / Admin) */}
+      <Modal
+        visible={Boolean(attachSession)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setAttachSession(null)}
+      >
+        <View className="flex-1 justify-end bg-black/55">
+          <View className="rounded-t-3xl bg-white p-6">
+            <View className="mb-3 flex-row items-center justify-between">
+              <Text className="text-base font-extrabold text-brand-ink">
+                Publish Live Class Recording
+              </Text>
+              <Pressable onPress={() => setAttachSession(null)}>
+                <X color="#64748B" size={18} />
+              </Pressable>
+            </View>
+            <Text className="mb-4 text-xs text-brand-muted">
+              Attach an MP4/WebM recording or Unlisted YouTube link for &quot;
+              {attachSession?.title}&quot;. Students will watch it immediately in
+              Live Replays and Recorded Classes.
+            </Text>
+
+            <Pressable
+              onPress={handlePickReplayVideo}
+              className="mb-3 flex-row items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50 py-3.5"
+            >
+              <PlayCircle color="#D9232D" size={18} />
+              <Text className="text-xs font-extrabold text-brand-ink">
+                {attachVideoAsset
+                  ? `Selected: ${attachVideoAsset.name}`
+                  : 'Pick MP4 / WebM Recording File'}
+              </Text>
+            </Pressable>
+
+            <Text className="mb-1 text-[11px] font-bold uppercase text-brand-muted">
+              Or Paste YouTube Replay URL / ID
+            </Text>
+            <TextInput
+              className="mb-4 rounded-2xl border border-brand-border bg-slate-50 px-4 py-3 text-sm text-brand-ink"
+              placeholder="https://youtube.com/watch?v=..."
+              placeholderTextColor="#94A3B8"
+              value={attachYoutubeUrl}
+              onChangeText={setAttachYoutubeUrl}
+              autoCapitalize="none"
+            />
+
+            <Pressable
+              disabled={uploadingReplay}
+              onPress={handleSaveSessionReplay}
+              className="items-center justify-center rounded-2xl bg-brand-crimson py-3.5"
+            >
+              {uploadingReplay ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
+                  Save & Publish Replay
+                </Text>
+              )}
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
 
       {/* Mock Checkout Fallback Modal */}
       <Modal

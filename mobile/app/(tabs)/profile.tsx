@@ -180,7 +180,7 @@ export default function ProfileScreen() {
               {
                 title: 'Offline Downloads & PDFs',
                 subtitle: 'Manage saved notes for offline study',
-                href: '/(tabs)/notes',
+                href: '/notes',
                 icon: Download,
                 bg: 'bg-emerald-50',
                 color: '#059669',

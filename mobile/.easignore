@@ -1,0 +1,7 @@
+dist/
+.tmp-*
+*.apk
+*.aab
+../desktop/
+../backend/dist/
+../backend/web-app/

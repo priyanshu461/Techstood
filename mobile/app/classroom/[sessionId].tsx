@@ -52,6 +52,7 @@ import { StageGrid } from '@/components/classroom/StageGrid';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
 import { getDesktopBridge } from '@/lib/desktopBridge';
+import { WebStageRecorder } from '@/lib/stageRecorder';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { LiveSession, StageRole, StreamProvider } from '@/types';
@@ -723,6 +724,34 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
   const [showHandsSheet, setShowHandsSheet] = useState(false);
   const [busyIdentity, setBusyIdentity] = useState<string | null>(null);
   const [stageNotice, setStageNotice] = useState<string | null>(null);
+  const [isRecordingStage, setIsRecordingStage] = useState(false);
+  const [endingAndUploading, setEndingAndUploading] = useState(false);
+  const stageRecorderRef = useRef<WebStageRecorder | null>(null);
+
+  useEffect(() => {
+    if (!isTeacher) return;
+    if (connectionState !== ConnectionState.Connected) return;
+
+    if (!stageRecorderRef.current) {
+      stageRecorderRef.current = new WebStageRecorder();
+    }
+    const recorder = stageRecorderRef.current;
+    if (!recorder.isSupported() || recorder.isRecording()) return;
+
+    const timer = setTimeout(() => {
+      if (recorder.startFromParticipant(localParticipant)) {
+        setIsRecordingStage(true);
+      }
+    }, 1800);
+
+    return () => clearTimeout(timer);
+  }, [
+    connectionState,
+    isCameraEnabled,
+    isMicrophoneEnabled,
+    isTeacher,
+    localParticipant,
+  ]);
 
   useEffect(() => {
     if (isTeacher) return;
@@ -898,18 +927,64 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
     await sendChatData(encodeUtf8(JSON.stringify(msgObj)), { reliable: true });
   };
 
+  const finalizeTeacherSessionEnd = async () => {
+    setEndingAndUploading(true);
+    try {
+      let recordingPath: string | undefined;
+      let durationSeconds: number | undefined;
+
+      const captured = await stageRecorderRef.current?.stop();
+      setIsRecordingStage(false);
+
+      if (captured) {
+        try {
+          const uploadMeta = await api.post<{
+            storagePath: string;
+            signedUrl: string;
+          }>('/api/videos/upload-url', {
+            courseId: session.course_id,
+            fileName: `live_replay_${session.id.slice(0, 8)}.webm`,
+          });
+
+          const putRes = await fetch(uploadMeta.signedUrl, {
+            method: 'PUT',
+            headers: { 'Content-Type': captured.mimeType || 'video/webm' },
+            body: captured.blob,
+          });
+
+          if (putRes.ok) {
+            recordingPath = uploadMeta.storagePath;
+            durationSeconds = captured.durationSeconds;
+          }
+        } catch {
+          // Proceed ending session even if recording upload fails
+        }
+      }
+
+      await api.post('/api/livekit/rooms/end', {
+        sessionId: session.id,
+        ...(recordingPath ? { recordingPath } : {}),
+        ...(durationSeconds ? { durationSeconds } : {}),
+        publishToRecorded: true,
+      });
+    } finally {
+      setEndingAndUploading(false);
+    }
+  };
+
   const handleEndOrLeave = async () => {
+    if (endingAndUploading) return;
     if (isTeacher) {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         const endNow = window.confirm(
-          'End this Live Class for all students?\n\nClick OK to END the live room now, or Cancel to leave without ending.',
+          isRecordingStage
+            ? 'End this Live Class and publish its recording so students can watch it immediately?\n\nClick OK to END & Save Replay, or Cancel to stay.'
+            : 'End this Live Class for all students?\n\nClick OK to END the live room now, or Cancel to leave without ending.',
         );
         if (endNow) {
-          await api.post('/api/livekit/rooms/end', {
-            sessionId: session.id,
-          });
+          await finalizeTeacherSessionEnd();
+          router.back();
         }
-        router.back();
         return;
       }
       Alert.alert(
@@ -925,9 +1000,7 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
             text: 'End Session',
             style: 'destructive',
             onPress: async () => {
-              await api.post('/api/livekit/rooms/end', {
-                sessionId: session.id,
-              });
+              await finalizeTeacherSessionEnd();
               router.back();
             },
           },
@@ -974,17 +1047,30 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
                   {participants.length} watching
                 </Text>
               </View>
+              {isRecordingStage ? (
+                <View className="flex-row items-center gap-1 rounded-full bg-red-950 px-2 py-0.5">
+                  <View className="h-1.5 w-1.5 rounded-full bg-red-400" />
+                  <Text className="text-[9px] font-extrabold uppercase text-red-300">
+                    REC
+                  </Text>
+                </View>
+              ) : null}
             </View>
           </View>
         </View>
 
         <Pressable
+          disabled={endingAndUploading}
           onPress={handleEndOrLeave}
           className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3 py-1.5"
         >
-          <PhoneOff color="#FFFFFF" size={13} />
+          {endingAndUploading ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <PhoneOff color="#FFFFFF" size={13} />
+          )}
           <Text className="text-[11px] font-extrabold text-white">
-            {isTeacher ? 'End' : 'Leave'}
+            {endingAndUploading ? 'Saving...' : isTeacher ? 'End' : 'Leave'}
           </Text>
         </Pressable>
       </View>

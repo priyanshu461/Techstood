@@ -43,6 +43,7 @@ export interface Course {
   description: string | null;
   thumbnail_url: string | null;
   price: number;
+  validity_days?: number | null;
   teacher_id: string;
   is_published: boolean;
   created_at: string;
@@ -93,6 +94,7 @@ export interface CurriculumPreviewItem {
 export interface PollOption {
   id: string;
   label: string;
+  label_hi?: string;
 }
 
 export interface SessionPoll {
@@ -149,6 +151,12 @@ export interface MockQuestion {
   options_json: PollOption[];
   correct_option: string;
   explanation: string | null;
+  section_name?: string | null;
+  question_text_hi?: string | null;
+  options_hi_json?: PollOption[] | null;
+  explanation_hi?: string | null;
+  difficulty?: 'easy' | 'medium' | 'hard' | null;
+  key_concept?: string | null;
   order_index: number;
 }
 
@@ -160,6 +168,7 @@ export interface MockAttempt {
   score: number;
   accuracy: number;
   time_taken_seconds: number;
+  analytics_json?: Record<string, unknown> | null;
   submitted_at: string;
 }
 

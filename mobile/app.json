@@ -61,7 +61,8 @@
     "plugins": [
       "expo-router",
       "expo-video",
-      "@livekit/react-native-expo-plugin"
+      "@livekit/react-native-expo-plugin",
+      "./plugins/withAndroidSizeOptimization"
     ],
     "experiments": {
       "typedRoutes": true

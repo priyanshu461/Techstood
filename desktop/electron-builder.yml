@@ -2,12 +2,16 @@ appId: com.techstood.desktop
 productName: TechStood
 copyright: Copyright © 2026 TechStood Learning
 asar: true
+compression: maximum
+electronLanguages:
+  - en-US
 directories:
   output: release
   buildResources: assets
 files:
   - dist/**/*
   - web-dist/**/*
+  - "!web-dist/**/*.map"
   - assets/**/*
   - package.json
 win:

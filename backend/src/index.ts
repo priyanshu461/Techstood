@@ -13,6 +13,7 @@ import type { AuthenticatedRequest } from './middleware/auth.js';
 import { authRouter } from './routes/auth.routes.js';
 import { livekitRouter } from './routes/livekit.routes.js';
 import { paymentRouter } from './routes/payment.routes.js';
+import { testsRouter } from './routes/tests.routes.js';
 import { videoRouter } from './routes/video.routes.js';
 
 const app = express();
@@ -53,6 +54,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/livekit', livekitRouter);
 app.use('/api/videos', videoRouter);
 app.use('/api/payments', paymentRouter);
+app.use('/api/tests', testsRouter);
 
 // Serve Desktop / Web PWA bundle from backend/web-app (if built)
 const candidateWebDirs = [

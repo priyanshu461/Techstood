@@ -6,8 +6,9 @@ import {
   requireRole,
   type AuthenticatedRequest,
 } from '../middleware/auth.js';
-import type { RecordedLesson } from '../types/index.js';
+import type { Course, LiveSession, RecordedLesson } from '../types/index.js';
 import { isTeacherAssignedToCourse } from '../utils/courseAccess.js';
+import { isEnrollmentActiveAndValid } from '../utils/courseValidity.js';
 
 export const videoRouter = Router();
 
@@ -95,16 +96,38 @@ videoRouter.get(
             return;
           }
         } else {
-          const { data: enrollment } = await supabaseAdmin
-            .from('enrollments')
-            .select('id')
-            .eq('user_id', user.id)
-            .eq('course_id', lesson.course_id)
-            .eq('status', 'active')
-            .maybeSingle();
+          const [{ data: enrollment }, { data: courseRow }] = await Promise.all([
+            supabaseAdmin
+              .from('enrollments')
+              .select('*')
+              .eq('user_id', user.id)
+              .eq('course_id', lesson.course_id)
+              .eq('status', 'active')
+              .maybeSingle<{
+                status: string;
+                enrolled_at: string;
+                expires_at?: string | null;
+              }>(),
+            supabaseAdmin
+              .from('courses')
+              .select('*')
+              .eq('id', lesson.course_id)
+              .maybeSingle<Course>(),
+          ]);
 
-          if (!enrollment) {
-            res.status(403).json({ error: 'Enroll in this batch to access content' });
+          if (
+            !enrollment ||
+            !isEnrollmentActiveAndValid({
+              status: enrollment.status,
+              enrolled_at: enrollment.enrolled_at,
+              expires_at: enrollment.expires_at,
+              courseValidityDays: courseRow?.validity_days,
+              courseDescription: courseRow?.description,
+            })
+          ) {
+            res.status(403).json({
+              error: 'Active valid batch enrollment required to watch content',
+            });
             return;
           }
         }
@@ -167,6 +190,137 @@ videoRouter.get(
         isFreeDemo: Boolean(lesson.is_free_demo),
         videoUrl,
         pdfNotesUrl,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/**
+ * GET /api/videos/sessions/:sessionId/playback
+ * Resolves a completed live session recording (Supabase Storage MP4/WebM or Stealth YouTube Live replay)
+ * for enrolled students (with active validity) and assigned faculty/admin.
+ */
+videoRouter.get(
+  '/sessions/:sessionId/playback',
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      const { sessionId } = req.params;
+      const user = req.user!;
+
+      const { data: session, error: sessErr } = await supabaseAdmin
+        .from('live_sessions')
+        .select('*')
+        .eq('id', sessionId)
+        .single<LiveSession>();
+
+      if (sessErr || !session) {
+        res.status(404).json({ error: 'Live session not found' });
+        return;
+      }
+
+      if (user.role === 'teacher') {
+        const assigned = await isTeacherAssignedToCourse(
+          user.id,
+          session.course_id,
+        );
+        if (!assigned) {
+          res.status(403).json({
+            error: 'Forbidden: you are not assigned as faculty for this batch',
+          });
+          return;
+        }
+      } else if (user.role === 'student') {
+        const [{ data: enrollment }, { data: courseRow }] = await Promise.all([
+          supabaseAdmin
+            .from('enrollments')
+            .select('*')
+            .eq('user_id', user.id)
+            .eq('course_id', session.course_id)
+            .eq('status', 'active')
+            .maybeSingle<{
+              status: string;
+              enrolled_at: string;
+              expires_at?: string | null;
+            }>(),
+          supabaseAdmin
+            .from('courses')
+            .select('*')
+            .eq('id', session.course_id)
+            .maybeSingle<Course>(),
+        ]);
+
+        if (
+          !enrollment ||
+          !isEnrollmentActiveAndValid({
+            status: enrollment.status,
+            enrolled_at: enrollment.enrolled_at,
+            expires_at: enrollment.expires_at,
+            courseValidityDays: courseRow?.validity_days,
+            courseDescription: courseRow?.description,
+          })
+        ) {
+          res.status(403).json({
+            error: 'Active valid batch enrollment required to watch replay',
+          });
+          return;
+        }
+      }
+
+      const rawRec = session.recording_url ?? '';
+      let videoProvider: 'supabase' | 'youtube' = 'supabase';
+      let youtubeVideoId: string | null = null;
+      let videoUrl = '';
+
+      if (rawRec.startsWith('youtube:')) {
+        videoProvider = 'youtube';
+        youtubeVideoId = rawRec.slice('youtube:'.length);
+      } else if (
+        session.stream_provider === 'youtube' &&
+        session.youtube_video_id
+      ) {
+        videoProvider = 'youtube';
+        youtubeVideoId = session.youtube_video_id;
+      } else if (rawRec) {
+        if (rawRec.startsWith('http://') || rawRec.startsWith('https://')) {
+          videoUrl = rawRec;
+        } else {
+          const { data: signedVideo, error: signErr } =
+            await supabaseAdmin.storage
+              .from('course-videos')
+              .createSignedUrl(rawRec, 7200);
+          if (signErr || !signedVideo) {
+            res.status(500).json({
+              error: signErr?.message ?? 'Unable to sign session replay URL',
+            });
+            return;
+          }
+          videoUrl = signedVideo.signedUrl;
+        }
+      }
+
+      if (!videoUrl && !youtubeVideoId) {
+        res.status(404).json({
+          error:
+            'No recording is attached to this live class yet. Ask faculty to attach or publish the recording.',
+        });
+        return;
+      }
+
+      res.json({
+        lessonId: `session-${session.id}`,
+        sessionId: session.id,
+        title: `${session.title} (Live Replay)`,
+        subject: 'Live Replay',
+        chapter: new Date(session.scheduled_at).toLocaleDateString('en-IN'),
+        duration: 0,
+        videoProvider,
+        youtubeVideoId,
+        isFreeDemo: false,
+        videoUrl,
+        pdfNotesUrl: null,
       });
     } catch (err) {
       next(err);

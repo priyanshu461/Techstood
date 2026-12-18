@@ -10,9 +10,9 @@
 | --- | --- |
 | **Installer File Path** | `d:\TechStood\desktop\release\TechStood-Setup-1.0.0-x64.exe` |
 | **Version / Architecture** | `1.0.0` / Windows `x64` NSIS Installer (`perMachine: false`, `oneClick: false`) |
-| **Exact File Size** | `88,643,042` bytes |
-| **SHA-256 Checksum** | `5E224C0DA3375B1E53DB4F9C4C29A2FF302157F8EB7FCA6F5293310CE4992BBF` |
-| **Paired Updater Metadata** | `d:\TechStood\desktop\release\latest.yml` (`sha512: pbX2iy0RSQqQe6IHRtoPiBxPuOz/68sDjoo9dKfiUraSMWGSzXjpv+CMc7Ep2TsYwwr2RjGUOYSnkE7YkeMa1w==`) & `TechStood-Setup-1.0.0-x64.exe.blockmap` |
+| **Exact File Size** | `79,925,703` bytes |
+| **SHA-256 Checksum** | `3C8F9551EA5C29E00C517199C57B5AF7DBEEFF903F7E1DFF63F431E1473CAD66` |
+| **Paired Updater Metadata** | `d:\TechStood\desktop\release\latest.yml` (`sha512: KtKl8u0s4Bm8G0vxraH7GfQFiwIDWpwKcYak7/pp7X6jEy9833SUzAIkeFQ4+pCPvWiMyqQ71HFvZ3hVwJ6P5Q==`) & `TechStood-Setup-1.0.0-x64.exe.blockmap` |
 
 Verify locally in PowerShell before distributing to beta testers:
 
@@ -20,7 +20,7 @@ Verify locally in PowerShell before distributing to beta testers:
 Get-FileHash "d:\TechStood\desktop\release\TechStood-Setup-1.0.0-x64.exe" -Algorithm SHA256
 ```
 
-Confirm the printed hash equals `5E224C0DA3375B1E53DB4F9C4C29A2FF302157F8EB7FCA6F5293310CE4992BBF`.
+Confirm the printed hash equals `3C8F9551EA5C29E00C517199C57B5AF7DBEEFF903F7E1DFF63F431E1473CAD66`.
 
 ---
 
@@ -41,7 +41,7 @@ Confirm the printed hash equals `5E224C0DA3375B1E53DB4F9C4C29A2FF302157F8EB7FCA6
 ## 3. Windows Desktop Beta Testing Checklist
 
 ### A. Installation & First Launch
-- [ ] Copy `TechStood-Setup-1.0.0-x64.exe` to a clean Windows 10/11 PC and verify its SHA-256 matches `5E224C0DA3375B1E53DB4F9C4C29A2FF302157F8EB7FCA6F5293310CE4992BBF`.
+- [ ] Copy `TechStood-Setup-1.0.0-x64.exe` to a clean Windows 10/11 PC and verify its SHA-256 matches `3C8F9551EA5C29E00C517199C57B5AF7DBEEFF903F7E1DFF63F431E1473CAD66`.
 - [ ] Double-click the installer. *(Expected for unsigned beta build: Windows Defender SmartScreen displays **"Windows protected your PC / Unknown publisher"** -> click **More info** -> **Run anyway**.)*
 - [ ] Walk through the NSIS wizard (confirm custom directory selection works and Desktop + Start Menu shortcuts are created with the TechStood icon).
 - [ ] Launch **TechStood** from the Desktop shortcut and confirm the main desktop window opens cleanly without showing a Chrome browser bar or PWA prompt.

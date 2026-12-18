@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Image,
   Modal,
-  Platform,
   Pressable,
   Text,
   View,
@@ -10,13 +9,19 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bell, Menu } from 'lucide-react-native';
-import { useAuthStore } from '@/store/useAuthStore';
+import {
+  Bell,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react-native';
 import {
   getBottomSafePadding,
   getTopSafePadding,
 } from '@/components/ScreenSafeArea';
 import { SidebarDrawer } from '@/components/SidebarDrawer';
+import { useAuthStore } from '@/store/useAuthStore';
+import { useUiStore } from '@/store/useUiStore';
 
 interface ResponsiveShellProps {
   title?: string;
@@ -27,7 +32,7 @@ interface ResponsiveShellProps {
 
 /**
  * Provides a role-aware responsive application shell:
- * - Desktop / Wide Tablets (>= 900px): persistent left SidebarDrawer + clean desktop top bar
+ * - Desktop / Wide Tablets (>= 900px): collapsible left SidebarDrawer + clean desktop top bar
  * - Mobile (< 900px): safe-area-inset top app header with Hamburger Drawer button + TechStood Logo + Notification Bell
  */
 export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
@@ -41,16 +46,19 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
   const unreadNotifications = useAuthStore((s) => s.unreadNotifications);
+  const desktopSidebarCollapsed = useUiStore((s) => s.desktopSidebarCollapsed);
+  const toggleDesktopSidebar = useUiStore((s) => s.toggleDesktopSidebar);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const topPad = isDesktop ? 0 : getTopSafePadding(insets.top);
   const bottomPad = isDesktop ? 0 : getBottomSafePadding(insets.bottom, 0);
   const showInlineMobileLogo = !isDesktop && (!rightSlot || width >= 430);
+  const showDesktopRail = isDesktop && !desktopSidebarCollapsed;
 
   return (
     <View className="flex-1 bg-slate-50">
       <View className="flex-1 flex-row">
-        {isDesktop ? (
+        {showDesktopRail ? (
           <View
             style={{
               width: 272,
@@ -61,7 +69,7 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
             }}
             className="border-r border-slate-200 bg-white"
           >
-            <SidebarDrawer />
+            <SidebarDrawer isDesktopRail />
           </View>
         ) : null}
 
@@ -83,9 +91,30 @@ export const ResponsiveShell: React.FC<ResponsiveShellProps> = ({
                   >
                     <Menu color="#0F172A" size={19} />
                   </Pressable>
-                ) : null}
+                ) : (
+                  <Pressable
+                    onPress={toggleDesktopSidebar}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      desktopSidebarCollapsed
+                        ? 'Show navigation sidebar'
+                        : 'Hide navigation sidebar'
+                    }
+                    className="h-9 shrink-0 flex-row items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 active:bg-slate-200"
+                  >
+                    {desktopSidebarCollapsed ? (
+                      <PanelLeftOpen color="#0F172A" size={16} />
+                    ) : (
+                      <PanelLeftClose color="#0F172A" size={16} />
+                    )}
+                    <Text className="text-[11px] font-bold text-slate-700">
+                      {desktopSidebarCollapsed ? 'Menu' : 'Hide'}
+                    </Text>
+                  </Pressable>
+                )}
 
-                {showInlineMobileLogo ? (
+                {showInlineMobileLogo || (isDesktop && desktopSidebarCollapsed) ? (
                   <Image
                     source={require('@/assets/icon.png')}
                     style={{ width: 30, height: 30, borderRadius: 8 }}

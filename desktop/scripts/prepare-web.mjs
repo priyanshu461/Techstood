@@ -16,5 +16,8 @@ if (!fs.existsSync(path.join(sourceDir, 'index.html'))) {
 }
 
 fs.rmSync(targetDir, { recursive: true, force: true });
-fs.cpSync(sourceDir, targetDir, { recursive: true });
+fs.cpSync(sourceDir, targetDir, {
+  recursive: true,
+  filter: (src) => !src.endsWith('.map') && !src.endsWith(`${path.sep}sw.js`),
+});
 console.log(`[prepare-web] Copied Expo web build from ${sourceDir} -> ${targetDir}`);

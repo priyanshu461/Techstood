@@ -30,17 +30,20 @@ import {
 import { isElectronDesktop } from '@/lib/desktopBridge';
 import { useAuthStore } from '@/store/useAuthStore';
 import { usePwaInstall } from '@/lib/pwa';
+import { useUiStore } from '@/store/useUiStore';
 
 interface SidebarDrawerProps {
   onNavigate?: () => void;
   showCloseButton?: boolean;
   onClose?: () => void;
+  isDesktopRail?: boolean;
 }
 
 export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   onNavigate,
   showCloseButton = false,
   onClose,
+  isDesktopRail = false,
 }) => {
   const router = useRouter();
   const pathname = usePathname();
@@ -48,6 +51,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   const unreadNotifications = useAuthStore((s) => s.unreadNotifications);
   const signOut = useAuthStore((s) => s.signOut);
   const { canInstall, promptInstall } = usePwaInstall();
+  const toggleDesktopSidebar = useUiStore((s) => s.toggleDesktopSidebar);
 
   const role = profile?.role ?? 'student';
   const roleLabel =
@@ -60,6 +64,15 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   const navigate = (href: string) => {
     onNavigate?.();
     onClose?.();
+    if (
+      href === '/' ||
+      href === '/batches' ||
+      href === '/notes' ||
+      href === '/profile'
+    ) {
+      router.replace(href as never);
+      return;
+    }
     router.push(href as never);
   };
 
@@ -103,7 +116,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           : role === 'teacher'
             ? 'Teacher Dashboard'
             : 'Home',
-      href: '/(tabs)',
+      href: '/',
       activeMatch: (p) => p === '/' || p === '/(tabs)' || p === '/index',
       icon:
         role === 'admin'
@@ -119,13 +132,13 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           : role === 'teacher'
             ? 'Assigned Batches'
             : 'My Batches',
-      href: '/(tabs)/batches',
+      href: '/batches',
       activeMatch: (p) => p.includes('batches'),
       icon: BookOpen,
     },
     {
       label: 'Offline Downloads',
-      href: '/(tabs)/notes',
+      href: '/notes',
       activeMatch: (p) => p.includes('/notes'),
       icon: Download,
     },
@@ -208,9 +221,18 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         {showCloseButton ? (
           <Pressable
             onPress={onClose}
-            className="h-8 w-8 items-center justify-center rounded-full bg-slate-100"
+            accessibilityLabel="Close navigation drawer"
+            className="h-8 w-8 items-center justify-center rounded-full bg-slate-100 active:bg-slate-200"
           >
             <X color="#334155" size={18} />
+          </Pressable>
+        ) : isDesktopRail ? (
+          <Pressable
+            onPress={toggleDesktopSidebar}
+            accessibilityLabel="Collapse sidebar"
+            className="h-8 w-8 items-center justify-center rounded-xl bg-slate-100 active:bg-slate-200"
+          >
+            <X color="#334155" size={16} />
           </Pressable>
         ) : null}
       </View>

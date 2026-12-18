@@ -30,6 +30,7 @@ import {
 } from 'lucide-react-native';
 import { api } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
+import { encodeQuestionExplanationWithMeta } from '@/lib/testbookHelper';
 import { extractYouTubeVideoId } from '@/lib/youtube';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
@@ -121,12 +122,16 @@ export default function TeacherStudioScreen() {
   const [savingTest, setSavingTest] = useState(false);
 
   const [qText, setQText] = useState('');
+  const [qTextHi, setQTextHi] = useState('');
+  const [qSection, setQSection] = useState('General');
+  const [qKeyConcept, setQKeyConcept] = useState('');
   const [optA, setOptA] = useState('');
   const [optB, setOptB] = useState('');
   const [optC, setOptC] = useState('');
   const [optD, setOptD] = useState('');
   const [correctOpt, setCorrectOpt] = useState<'A' | 'B' | 'C' | 'D'>('A');
   const [qExplanation, setQExplanation] = useState('');
+  const [qExplanationHi, setQExplanationHi] = useState('');
   const [savingQuestion, setSavingQuestion] = useState(false);
 
   // Batch Announcement quick publisher
@@ -685,6 +690,14 @@ export default function TeacherStudioScreen() {
 
     setSavingQuestion(true);
     try {
+      const encodedExplanation = encodeQuestionExplanationWithMeta({
+        explanationEn: qExplanation.trim(),
+        sectionName: qSection.trim() || 'General',
+        questionHi: qTextHi.trim(),
+        explanationHi: qExplanationHi.trim(),
+        keyConcept: qKeyConcept.trim(),
+      });
+
       const { data, error } = await supabase
         .from('mock_questions')
         .insert({
@@ -697,7 +710,7 @@ export default function TeacherStudioScreen() {
             { id: 'D', label: optD.trim() },
           ],
           correct_option: correctOpt,
-          explanation: qExplanation.trim(),
+          explanation: encodedExplanation,
           order_index: testQuestions.length + 1,
         })
         .select('*')
@@ -710,11 +723,14 @@ export default function TeacherStudioScreen() {
 
       setTestQuestions((prev) => [...prev, data]);
       setQText('');
+      setQTextHi('');
+      setQKeyConcept('');
       setOptA('');
       setOptB('');
       setOptC('');
       setOptD('');
       setQExplanation('');
+      setQExplanationHi('');
     } finally {
       setSavingQuestion(false);
     }
@@ -1414,13 +1430,59 @@ export default function TeacherStudioScreen() {
                 <Text className="mb-1.5 mt-4 text-sm font-extrabold text-brand-ink">
                   Add MCQ Question ({testQuestions.length} added)
                 </Text>
+
+                <Text className="mb-1 text-[10px] font-bold uppercase text-brand-muted">
+                  Section Name (Testbook Section Tab)
+                </Text>
+                <View className="mb-2 flex-row flex-wrap gap-1.5">
+                  {['General', 'Maths', 'Reasoning', 'GS / GK', 'English'].map(
+                    (sec) => (
+                      <Pressable
+                        key={sec}
+                        onPress={() => setQSection(sec)}
+                        className={`rounded-lg border px-2.5 py-1 ${
+                          qSection === sec
+                            ? 'border-brand-crimson bg-red-50'
+                            : 'border-slate-200 bg-slate-50'
+                        }`}
+                      >
+                        <Text
+                          className={`text-[11px] font-bold ${
+                            qSection === sec
+                              ? 'text-brand-crimson'
+                              : 'text-slate-700'
+                          }`}
+                        >
+                          {sec}
+                        </Text>
+                      </Pressable>
+                    ),
+                  )}
+                </View>
+                <TextInput
+                  className="mb-2.5 rounded-xl border border-brand-border bg-slate-50 px-3.5 py-2 text-xs font-semibold text-brand-ink"
+                  placeholder="Section name (e.g. Quantitative Aptitude)"
+                  placeholderTextColor="#94A3B8"
+                  value={qSection}
+                  onChangeText={setQSection}
+                />
+
                 <TextInput
                   className="rounded-2xl border border-brand-border bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-brand-ink"
-                  placeholder="Enter question statement..."
+                  placeholder="Question statement (English)..."
                   placeholderTextColor="#94A3B8"
                   multiline
                   value={qText}
                   onChangeText={setQText}
+                />
+
+                <TextInput
+                  className="mt-2 rounded-2xl border border-brand-border bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-brand-ink"
+                  placeholder="Hindi Question Translation (Optional — for Bilingual Testbook view)"
+                  placeholderTextColor="#94A3B8"
+                  multiline
+                  value={qTextHi}
+                  onChangeText={setQTextHi}
                 />
 
                 <View className="mt-2.5 gap-2">
@@ -1479,10 +1541,28 @@ export default function TeacherStudioScreen() {
 
                 <TextInput
                   className="mt-3 rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
-                  placeholder="Solution Explanation (shown on Scorecard)"
+                  placeholder="Key Concept / Formula (Optional)"
                   placeholderTextColor="#94A3B8"
+                  value={qKeyConcept}
+                  onChangeText={setQKeyConcept}
+                />
+
+                <TextInput
+                  className="mt-2 rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
+                  placeholder="Detailed Solution Explanation (English)"
+                  placeholderTextColor="#94A3B8"
+                  multiline
                   value={qExplanation}
                   onChangeText={setQExplanation}
+                />
+
+                <TextInput
+                  className="mt-2 rounded-xl border border-brand-border bg-slate-50 px-3 py-2 text-xs text-brand-ink"
+                  placeholder="Hindi Solution Explanation (Optional)"
+                  placeholderTextColor="#94A3B8"
+                  multiline
+                  value={qExplanationHi}
+                  onChangeText={setQExplanationHi}
                 />
 
                 <Pressable

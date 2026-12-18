@@ -289,7 +289,7 @@ export default function SignupScreen() {
                 <Text className="text-xs text-slate-500">
                   Already registered?
                 </Text>
-                <Link href="/(auth)/login" asChild>
+                <Link href={"/login" as Href} asChild>
                   <Pressable>
                     <Text className="text-xs font-extrabold text-brand-crimson">
                       Sign In

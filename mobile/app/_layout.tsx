@@ -21,14 +21,10 @@ const PERIODIC_CHECK_MS = 30 * 60 * 1000;
 
 export default function RootLayout() {
   const session = useAuthStore((s) => s.session);
+  const profile = useAuthStore((s) => s.profile);
   const isLoading = useAuthStore((s) => s.isLoading);
-  const setSession = useAuthStore((s) => s.setSession);
-  const setProfile = useAuthStore((s) => s.setProfile);
+  const syncAuthSession = useAuthStore((s) => s.syncAuthSession);
   const setLoading = useAuthStore((s) => s.setLoading);
-  const fetchProfile = useAuthStore((s) => s.fetchProfile);
-  const refreshUnreadNotifications = useAuthStore(
-    (s) => s.refreshUnreadNotifications,
-  );
 
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [activeUpdatePrompt, setActiveUpdatePrompt] =
@@ -178,13 +174,7 @@ export default function RootLayout() {
         } = await supabase.auth.getSession();
 
         if (!active) return;
-        setSession(initialSession);
-        if (initialSession?.user) {
-          await Promise.all([
-            fetchProfile(initialSession.user.id, initialSession.user),
-            refreshUnreadNotifications(initialSession.user.id),
-          ]);
-        }
+        await syncAuthSession(initialSession);
       } finally {
         if (active) setLoading(false);
       }
@@ -194,15 +184,8 @@ export default function RootLayout() {
 
     const { data: listener } = supabase.auth.onAuthStateChange(
       async (_event, nextSession) => {
-        setSession(nextSession);
-        if (nextSession?.user) {
-          await Promise.all([
-            fetchProfile(nextSession.user.id, nextSession.user),
-            refreshUnreadNotifications(nextSession.user.id),
-          ]);
-        } else {
-          setProfile(null);
-        }
+        if (!active) return;
+        await syncAuthSession(nextSession);
       },
     );
 
@@ -210,26 +193,24 @@ export default function RootLayout() {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [
-    fetchProfile,
-    refreshUnreadNotifications,
-    setLoading,
-    setProfile,
-    setSession,
-  ]);
+  }, [setLoading, syncAuthSession]);
+
+  const waitingForProfile = Boolean(
+    session?.user && (!profile || profile.id !== session.user.id),
+  );
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || waitingForProfile) return;
 
     const inAuthGroup = segments[0] === '(auth)';
     if (!session && !inAuthGroup) {
-      router.replace('/(auth)/login');
+      router.replace('/login' as never);
     } else if (session && inAuthGroup) {
-      router.replace('/(tabs)');
+      router.replace('/' as never);
     }
-  }, [isLoading, router, segments, session]);
+  }, [isLoading, router, segments, session, waitingForProfile]);
 
-  if (isLoading) {
+  if (isLoading || waitingForProfile) {
     return (
       <View className="flex-1 items-center justify-center bg-brand-paper">
         <ActivityIndicator size="large" color="#D9232D" />

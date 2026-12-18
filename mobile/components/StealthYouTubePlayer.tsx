@@ -22,7 +22,7 @@ import {
 } from 'lucide-react-native';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 
-const SPEED_OPTIONS = [1, 1.25, 1.5, 2] as const;
+const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
 const formatTime = (totalSeconds: number): string => {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -136,6 +136,20 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [barWidth, setBarWidth] = useState(1);
   const [showCenterIcon, setShowCenterIcon] = useState(false);
+
+  const responsiveHeight = useMemo(() => {
+    if (height && height > 260) return height;
+    if (screenWidth >= 960) {
+      return Math.min(440, Math.round(screenWidth * 0.36));
+    }
+    return Math.max(220, Math.min(340, Math.round(screenWidth * 0.5625)));
+  }, [height, screenWidth]);
+
+  useEffect(() => {
+    if (ready) return;
+    const t = setTimeout(() => setReady(true), 2500);
+    return () => clearTimeout(t);
+  }, [ready, videoId]);
 
   const activeRef = isFullscreen ? fullscreenRef : inlineRef;
 
@@ -569,10 +583,10 @@ export const StealthYouTubePlayer: React.FC<StealthYouTubePlayerProps> = ({
   return (
     <View>
       {!isFullscreen ? (
-        renderMaskedStage(height, inlineRef, playing)
+        renderMaskedStage(responsiveHeight, inlineRef, playing)
       ) : (
         <View
-          style={{ height }}
+          style={{ height: responsiveHeight }}
           className="items-center justify-center bg-black"
         >
           <Text className="text-xs font-bold text-slate-400">
