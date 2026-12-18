@@ -3,9 +3,7 @@
     "name": "TechStood Learning",
     "slug": "techstood-edtech",
     "version": "1.0.0",
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "runtimeVersion": "1.0.0",
     "updates": {
       "enabled": true,
       "checkAutomatically": "ON_LOAD",

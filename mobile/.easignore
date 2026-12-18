@@ -1,5 +1,12 @@
+node_modules/
+.expo/
+android/
+ios/
 dist/
 .tmp-*
+.env
+.env.*
+!.env.example
 *.apk
 *.aab
 ../desktop/
