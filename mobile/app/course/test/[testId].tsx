@@ -33,6 +33,7 @@ import {
 } from 'lucide-react-native';
 import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import { api } from '@/lib/api';
+import { awardRewardPoints } from '@/lib/rewardsClient';
 import { supabase } from '@/lib/supabase';
 import { extractTestMetadata, getTestCategoryMeta } from '@/lib/testConfig';
 import {
@@ -266,6 +267,11 @@ export default function MockTestExamScreen() {
         setScorecardTab('analysis');
         setPhase('scorecard');
         await fetchAnalytics(test.id);
+        void awardRewardPoints(
+          'test_complete',
+          test.id,
+          `Completed test: ${test.title}`,
+        );
       } catch (err) {
         Alert.alert(
           'Submit Error',

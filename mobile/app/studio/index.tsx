@@ -30,6 +30,7 @@ import {
 } from 'lucide-react-native';
 import { api } from '@/lib/api';
 import { extractCourseMetadata } from '@/lib/courseSubjects';
+import { encodePdfUrlWithPrintFlag } from '@/lib/lessonPrintMeta';
 import { supabase } from '@/lib/supabase';
 import {
   TEST_CATEGORY_OPTIONS,
@@ -115,6 +116,7 @@ export default function TeacherStudioScreen() {
     useState<VideoProvider>('youtube');
   const [vodYoutubeInput, setVodYoutubeInput] = useState('');
   const [isFreeDemo, setIsFreeDemo] = useState(false);
+  const [allowPdfPrint, setAllowPdfPrint] = useState(false);
   const [pickedVideo, setPickedVideo] =
     useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [pickedPdf, setPickedPdf] =
@@ -620,30 +622,39 @@ export default function TeacherStudioScreen() {
         if (pdfErr) {
           throw pdfErr;
         }
-        pdfStoragePath = targetPath;
+        pdfStoragePath = encodePdfUrlWithPrintFlag(targetPath, allowPdfPrint);
       }
 
       const durationSeconds = Math.max(
         0,
         Math.round(Number(durationMins || 0) * 60),
       );
-      const { data: createdLesson, error: insertErr } = await supabase
+      const baseLessonInsert = {
+        course_id: selectedCourseId,
+        title: lessonTitle.trim(),
+        subject: subject.trim() || 'General',
+        chapter: chapter.trim(),
+        video_provider: videoProvider,
+        youtube_video_id: videoProvider === 'youtube' ? parsedVodYtId : null,
+        video_storage_path: videoStoragePath,
+        is_free_demo: isFreeDemo,
+        duration: durationSeconds,
+        pdf_notes_url: pdfStoragePath,
+        order_index: courseLessons.length + 1,
+      };
+      let lessonInsertRes = await supabase
         .from('recorded_lessons')
-        .insert({
-          course_id: selectedCourseId,
-          title: lessonTitle.trim(),
-          subject: subject.trim() || 'General',
-          chapter: chapter.trim(),
-          video_provider: videoProvider,
-          youtube_video_id: videoProvider === 'youtube' ? parsedVodYtId : null,
-          video_storage_path: videoStoragePath,
-          is_free_demo: isFreeDemo,
-          duration: durationSeconds,
-          pdf_notes_url: pdfStoragePath,
-          order_index: courseLessons.length + 1,
-        })
+        .insert({ ...baseLessonInsert, allow_print: allowPdfPrint })
         .select('*')
         .single<RecordedLesson>();
+      if (lessonInsertRes.error?.message?.includes('allow_print')) {
+        lessonInsertRes = await supabase
+          .from('recorded_lessons')
+          .insert(baseLessonInsert)
+          .select('*')
+          .single<RecordedLesson>();
+      }
+      const { data: createdLesson, error: insertErr } = lessonInsertRes;
 
       if (insertErr || !createdLesson) {
         throw insertErr ?? new Error('Unable to save recorded lesson.');
@@ -657,6 +668,7 @@ export default function TeacherStudioScreen() {
       setPickedPdf(null);
       setManualVideoPath('');
       setIsFreeDemo(false);
+      setAllowPdfPrint(false);
       Alert.alert(
         'Lecture Published!',
         'Saved to batch and enrolled students notified.',
@@ -1514,6 +1526,22 @@ export default function TeacherStudioScreen() {
                   value={isFreeDemo}
                   onValueChange={setIsFreeDemo}
                   trackColor={{ false: '#CBD5E1', true: '#D9232D' }}
+                />
+              </View>
+
+              <View className="mt-2.5 flex-row items-center justify-between rounded-2xl bg-slate-100 px-4 py-3">
+                <View className="flex-1 pr-2">
+                  <Text className="text-xs font-extrabold text-brand-ink">
+                    Allow Students to Print This PDF
+                  </Text>
+                  <Text className="text-[10px] text-brand-muted">
+                    Off by default (Print Locked). Enable only for selected printable worksheets.
+                  </Text>
+                </View>
+                <Switch
+                  value={allowPdfPrint}
+                  onValueChange={setAllowPdfPrint}
+                  trackColor={{ false: '#CBD5E1', true: '#059669' }}
                 />
               </View>
 

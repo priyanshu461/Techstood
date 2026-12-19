@@ -2,6 +2,8 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
+  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -10,17 +12,28 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import {
+  Camera,
   CheckCircle2,
   Download,
   ExternalLink,
   FileText,
+  Lock,
+  Play,
+  Printer,
   Search,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { api } from '@/lib/api';
+import {
+  getInAppSnaps,
+  removeInAppSnap,
+  type InAppSnapItem,
+} from '@/lib/inAppSnaps';
+import { isLessonPdfPrintable } from '@/lib/lessonPrintMeta';
 import {
   downloadLessonPdf,
   getDownloadedNotes,
@@ -28,15 +41,25 @@ import {
   removeDownloadedNote,
   type DownloadedNoteItem,
 } from '@/lib/notesStorage';
+import { awardRewardPoints } from '@/lib/rewardsClient';
 import { supabase } from '@/lib/supabase';
+import { useAuthStore } from '@/store/useAuthStore';
 
 interface AvailableNoteRow {
   id: string;
   course_id: string;
   title: string;
   pdf_notes_url: string;
+  allow_print?: boolean | null;
   course?: { title: string } | null;
 }
+
+const formatSnapTs = (secs: number): string => {
+  const s = Math.max(0, Math.floor(secs));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+};
 
 const formatBytes = (bytes: number): string => {
   if (!bytes || bytes <= 0) return 'PDF';
@@ -45,8 +68,12 @@ const formatBytes = (bytes: number): string => {
 };
 
 export default function NotesScreen() {
+  const router = useRouter();
+  const profile = useAuthStore((s) => s.profile);
   const [downloaded, setDownloaded] = useState<DownloadedNoteItem[]>([]);
   const [availableNotes, setAvailableNotes] = useState<AvailableNoteRow[]>([]);
+  const [snaps, setSnaps] = useState<InAppSnapItem[]>([]);
+  const [previewSnap, setPreviewSnap] = useState<InAppSnapItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -54,24 +81,33 @@ export default function NotesScreen() {
 
   const loadNotes = useCallback(async () => {
     try {
-      const [localList, remoteRes] = await Promise.all([
+      const [localList, remoteRes, localSnaps] = await Promise.all([
         getDownloadedNotes(),
         supabase
           .from('recorded_lessons')
-          .select('id, course_id, title, pdf_notes_url, course:courses(title)')
+          .select('id, course_id, title, pdf_notes_url, allow_print, course:courses(title)')
           .not('pdf_notes_url', 'is', null)
           .order('created_at', { ascending: false }),
+        getInAppSnaps(profile?.id),
       ]);
 
       setDownloaded(localList);
-      setAvailableNotes(
-        (remoteRes.data as unknown as AvailableNoteRow[]) ?? [],
-      );
+      setSnaps(localSnaps);
+      let rows = (remoteRes.data as unknown as AvailableNoteRow[]) ?? [];
+      if (remoteRes.error?.message?.includes('allow_print')) {
+        const fallback = await supabase
+          .from('recorded_lessons')
+          .select('id, course_id, title, pdf_notes_url, course:courses(title)')
+          .not('pdf_notes_url', 'is', null)
+          .order('created_at', { ascending: false });
+        rows = (fallback.data as unknown as AvailableNoteRow[]) ?? [];
+      }
+      setAvailableNotes(rows);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [profile?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -127,6 +163,7 @@ export default function NotesScreen() {
       });
 
       setDownloaded((prev) => [item, ...prev]);
+      void awardRewardPoints('pdf_read', row.id, `Read PDF: ${row.title}`);
     } catch (err) {
       Alert.alert(
         'Download Failed',
@@ -202,6 +239,69 @@ export default function NotesScreen() {
           </View>
         ) : (
           <>
+            {/* In-App Saved Video Snaps & Bookmarks (Never Exported to OS Gallery) */}
+            {snaps.length > 0 ? (
+              <View className="mb-6">
+                <View className="mb-2.5 flex-row items-center justify-between">
+                  <View className="flex-row items-center gap-1.5">
+                    <Camera color="#D9232D" size={15} />
+                    <Text className="text-sm font-extrabold uppercase tracking-wider text-brand-ink">
+                      In-App Video Snaps ({snaps.length})
+                    </Text>
+                  </View>
+                  <View className="flex-row items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5">
+                    <Lock color="#475569" size={10} />
+                    <Text className="text-[9px] font-bold text-slate-600">
+                      Protected In-App Only
+                    </Text>
+                  </View>
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: 10 }}
+                >
+                  {snaps.map((snap) => (
+                    <Pressable
+                      key={snap.id}
+                      onPress={() => setPreviewSnap(snap)}
+                      className="w-56 overflow-hidden rounded-2xl border border-brand-border bg-white shadow-sm"
+                    >
+                      {snap.imageDataUrl ? (
+                        <Image
+                          source={{ uri: snap.imageDataUrl }}
+                          style={{ width: '100%', height: 104 }}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <View className="h-[104px] items-center justify-center bg-brand-ink">
+                          <Camera color="#FBBF24" size={24} />
+                          <Text className="mt-1 text-xs font-extrabold text-white">
+                            {formatSnapTs(snap.timestampSeconds)}
+                          </Text>
+                        </View>
+                      )}
+                      <View className="p-2.5">
+                        <Text
+                          numberOfLines={1}
+                          className="text-xs font-extrabold text-brand-ink"
+                        >
+                          {snap.title}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          className="mt-0.5 text-[10px] font-semibold text-brand-muted"
+                        >
+                          {snap.courseTitle} • {formatSnapTs(snap.timestampSeconds)}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              </View>
+            ) : null}
+
             {/* Offline Downloaded Section */}
             <View className="mb-2.5 flex-row items-center justify-between">
               <Text className="text-sm font-extrabold uppercase tracking-wider text-brand-ink">
@@ -228,11 +328,34 @@ export default function NotesScreen() {
                 >
                   <View className="flex-row items-start justify-between">
                     <View className="flex-1 pr-3">
-                      <View className="flex-row items-center gap-1.5">
+                      <View className="flex-row flex-wrap items-center gap-1.5">
                         <CheckCircle2 color="#059669" size={13} />
                         <Text className="text-[10px] font-extrabold uppercase text-brand-success">
                           OFFLINE READY • {formatBytes(item.sizeBytes)}
                         </Text>
+                        {(() => {
+                          const match = availableNotes.find(
+                            (n) => n.id === item.lessonId,
+                          );
+                          const printable = match
+                            ? isLessonPdfPrintable(match)
+                            : false;
+                          return printable ? (
+                            <View className="flex-row items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5">
+                              <Printer color="#059669" size={9} />
+                              <Text className="text-[9px] font-extrabold text-emerald-700">
+                                PRINTABLE
+                              </Text>
+                            </View>
+                          ) : (
+                            <View className="flex-row items-center gap-0.5 rounded bg-slate-100 px-1.5 py-0.5">
+                              <Lock color="#64748B" size={9} />
+                              <Text className="text-[9px] font-bold text-slate-600">
+                                PRINT LOCKED
+                              </Text>
+                            </View>
+                          );
+                        })()}
                       </View>
                       <Text className="mt-1 text-sm font-extrabold text-brand-ink">
                         {item.lessonTitle}
@@ -308,6 +431,96 @@ export default function NotesScreen() {
           </>
         )}
       </ScrollView>
+
+      {/* Watermarked In-App Video Snap Preview Modal */}
+      <Modal
+        visible={Boolean(previewSnap)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewSnap(null)}
+      >
+        <View className="flex-1 items-center justify-center bg-black/75 p-5">
+          {previewSnap ? (
+            <View className="w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl">
+              <View className="flex-row items-center justify-between border-b border-slate-200 px-4 py-3">
+                <View className="flex-1 pr-2">
+                  <Text
+                    numberOfLines={1}
+                    className="text-sm font-extrabold text-brand-ink"
+                  >
+                    {previewSnap.title}
+                  </Text>
+                  <Text className="text-[11px] text-brand-muted">
+                    {previewSnap.courseTitle} •{' '}
+                    {formatSnapTs(previewSnap.timestampSeconds)} (In-App Only)
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => setPreviewSnap(null)}
+                  className="h-8 w-8 items-center justify-center rounded-full bg-slate-100"
+                >
+                  <X color="#0F172A" size={16} />
+                </Pressable>
+              </View>
+
+              {previewSnap.imageDataUrl ? (
+                <Image
+                  source={{ uri: previewSnap.imageDataUrl }}
+                  style={{ width: '100%', height: 240 }}
+                  resizeMode="contain"
+                  className="bg-black"
+                />
+              ) : (
+                <View className="h-40 items-center justify-center bg-brand-ink px-5">
+                  <Camera color="#FBBF24" size={30} />
+                  <Text className="mt-2 text-center text-xs font-semibold text-slate-200">
+                    Timestamp bookmark saved at{' '}
+                    {formatSnapTs(previewSnap.timestampSeconds)} inside your protected TechStood library.
+                  </Text>
+                </View>
+              )}
+
+              <View className="flex-row gap-2 p-4">
+                <Pressable
+                  onPress={() => {
+                    const target = previewSnap;
+                    setPreviewSnap(null);
+                    router.push({
+                      pathname: '/course/player',
+                      params: {
+                        courseId: target.courseId,
+                        resumeAt: String(target.timestampSeconds),
+                        ...(target.lessonId ? { lessonId: target.lessonId } : {}),
+                        ...(target.sessionId
+                          ? { sessionId: target.sessionId }
+                          : {}),
+                      },
+                    });
+                  }}
+                  className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-brand-crimson py-3"
+                >
+                  <Play color="#FFFFFF" size={13} fill="#FFFFFF" />
+                  <Text className="text-xs font-extrabold text-white">
+                    Jump to {formatSnapTs(previewSnap.timestampSeconds)}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    const id = previewSnap.id;
+                    setPreviewSnap(null);
+                    void removeInAppSnap(profile?.id, id).then(() =>
+                      setSnaps((prev) => prev.filter((s) => s.id !== id)),
+                    );
+                  }}
+                  className="items-center justify-center rounded-xl bg-red-50 px-4 py-3"
+                >
+                  <Trash2 color="#D9232D" size={16} />
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </ResponsiveShell>
   );
 }

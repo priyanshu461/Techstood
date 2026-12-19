@@ -15,6 +15,7 @@ import { usePreventScreenCapture } from 'expo-screen-capture';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import {
   ArrowLeft,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -36,12 +37,14 @@ import { StealthYouTubePlayer } from '@/components/StealthYouTubePlayer';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
 import { getDesktopBridge } from '@/lib/desktopBridge';
+import { saveInAppSnap } from '@/lib/inAppSnaps';
 import {
   downloadLessonPdf,
   getDownloadedNotes,
   openOrSharePdf,
   type DownloadedNoteItem,
 } from '@/lib/notesStorage';
+import { awardRewardPoints } from '@/lib/rewardsClient';
 import { supabase } from '@/lib/supabase';
 import {
   getSavedWatchPosition,
@@ -83,6 +86,7 @@ interface WebVodPlayerProps {
   stageHeight: number;
   initialSeekSeconds?: number;
   onProgress?: (posSeconds: number, durSeconds: number) => void;
+  onCaptureSnap?: (dataUrl: string | undefined, timestampSeconds: number) => void;
   onPlaybackError: (msg: string) => void;
 }
 
@@ -92,6 +96,7 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
   stageHeight,
   initialSeekSeconds = 0,
   onProgress,
+  onCaptureSnap,
   onPlaybackError,
 }) => {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
@@ -230,7 +235,9 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
           ref={videoElRef}
           playsInline
           preload="auto"
-          controlsList="nodownload noplaybackrate"
+          disablePictureInPicture
+          controlsList="nodownload noplaybackrate noremoteplayback"
+          onContextMenu={(e) => e.preventDefault()}
           onClick={togglePlay}
           onWaiting={() => setBuffering(true)}
           onPlaying={() => {
@@ -369,6 +376,45 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
           </View>
 
           <View className="flex-row items-center gap-2">
+            {onCaptureSnap ? (
+              <Pressable
+                onPress={() => {
+                  const el = videoElRef.current;
+                  const ts = Math.floor(el?.currentTime ?? currentTime);
+                  let dataUrl: string | undefined;
+                  try {
+                    if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+                      const canvas = document.createElement('canvas');
+                      const maxW = 960;
+                      const scale = Math.min(1, maxW / el.videoWidth);
+                      canvas.width = Math.round(el.videoWidth * scale);
+                      canvas.height = Math.round(el.videoHeight * scale);
+                      const ctx = canvas.getContext('2d');
+                      if (ctx) {
+                        ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+                        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+                        ctx.fillRect(12, canvas.height - 34, 320, 24);
+                        ctx.fillStyle = '#FFFFFF';
+                        ctx.font = 'bold 12px sans-serif';
+                        ctx.fillText(
+                          `TechStood • ${watermarkText.slice(0, 28)}`,
+                          18,
+                          canvas.height - 17,
+                        );
+                        dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+                      }
+                    }
+                  } catch {
+                    dataUrl = undefined;
+                  }
+                  onCaptureSnap(dataUrl, ts);
+                }}
+                accessibilityLabel="Save in-app video snapshot"
+                className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
+              >
+                <Camera color="#FBBF24" size={15} />
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={toggleMute}
               className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
@@ -435,9 +481,6 @@ export default function CoursePlayerScreen() {
   useEffect(() => {
     const bridge = getDesktopBridge();
     void bridge?.setContentProtection(true);
-    return () => {
-      void bridge?.setContentProtection(false);
-    };
   }, []);
 
   const router = useRouter();
@@ -456,6 +499,8 @@ export default function CoursePlayerScreen() {
   const [showResumedBanner, setShowResumedBanner] = useState(false);
   const lastSavedProgressAtRef = useRef<number>(0);
   const didNativeSeekRef = useRef(false);
+  const awardedClassIdsRef = useRef<Set<string>>(new Set());
+  const [snapToast, setSnapToast] = useState<string | null>(null);
 
   const [activeLessonId, setActiveLessonId] = useState<string>(
     params.lessonId ?? '',
@@ -468,6 +513,35 @@ export default function CoursePlayerScreen() {
   );
   const [lessons, setLessons] = useState<RecordedLesson[]>([]);
   const [playback, setPlayback] = useState<PlaybackResponse | null>(null);
+
+  const handleSaveInAppSnap = useCallback(
+    async (imageDataUrl: string | undefined, timestampSeconds: number) => {
+      if (!playback || !params.courseId) return;
+      await saveInAppSnap(profile?.id, {
+        courseId: params.courseId,
+        courseTitle: course?.title ?? 'TechStood Batch',
+        lessonId: activeLessonId || playback.lessonId || undefined,
+        sessionId: activeSessionId || playback.sessionId || undefined,
+        title: playback.title,
+        timestampSeconds,
+        imageDataUrl,
+      });
+      setSnapToast(
+        imageDataUrl
+          ? `Snap saved inside Downloads (${formatSeconds(timestampSeconds)})`
+          : `Timestamp snap saved inside Downloads (${formatSeconds(timestampSeconds)})`,
+      );
+      setTimeout(() => setSnapToast(null), 2800);
+    },
+    [
+      activeLessonId,
+      activeSessionId,
+      course?.title,
+      params.courseId,
+      playback,
+      profile?.id,
+    ],
+  );
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -512,6 +586,27 @@ export default function CoursePlayerScreen() {
         positionSeconds: posSeconds,
         durationSeconds: durSeconds || playback.duration || 0,
       });
+
+      const targetDur = durSeconds || playback.duration || 0;
+      const refId = activeLessonId || playback.lessonId || activeSessionId;
+      if (
+        refId &&
+        targetDur > 0 &&
+        posSeconds / targetDur >= 0.9 &&
+        !awardedClassIdsRef.current.has(refId)
+      ) {
+        awardedClassIdsRef.current.add(refId);
+        void awardRewardPoints(
+          'class_complete',
+          refId,
+          `Completed: ${playback.title}`,
+        ).then((res) => {
+          if (res?.awarded) {
+            setSnapToast(`+${res.pointsAdded} Reward Points earned! 🎉`);
+            setTimeout(() => setSnapToast(null), 3200);
+          }
+        });
+      }
     },
     [
       activeLessonId,
@@ -860,6 +955,13 @@ export default function CoursePlayerScreen() {
       {/* Lecture Navigation & Doubt Bar */}
       <View className="mb-4 flex-row flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm">
         <View className="flex-row items-center gap-2">
+          {snapToast ? (
+            <View className="rounded-xl bg-emerald-600 px-3 py-2">
+              <Text className="text-[11px] font-extrabold text-white">
+                {snapToast}
+              </Text>
+            </View>
+          ) : null}
           {showResumedBanner && resumeSeconds >= 10 ? (
             <Pressable
               onPress={() => {
@@ -1018,6 +1120,7 @@ export default function CoursePlayerScreen() {
       stageHeight={stageHeight}
       initialSeekSeconds={resumeSeconds}
       onProgress={(pos, dur) => reportProgress(pos, dur)}
+      onCaptureSnap={(dataUrl, ts) => void handleSaveInAppSnap(dataUrl, ts)}
       onPlaybackError={setErrorMsg}
     />
   ) : (
@@ -1103,12 +1206,23 @@ export default function CoursePlayerScreen() {
             </Pressable>
           </View>
 
-          <Pressable
-            onPress={() => videoViewRef.current?.enterFullscreen()}
-            className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
-          >
-            <Maximize2 color="#FFFFFF" size={15} />
-          </Pressable>
+          <View className="flex-row items-center gap-2">
+            <Pressable
+              onPress={() =>
+                void handleSaveInAppSnap(undefined, Math.floor(currentTime))
+              }
+              accessibilityLabel="Save in-app video snapshot bookmark"
+              className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
+            >
+              <Camera color="#FBBF24" size={15} />
+            </Pressable>
+            <Pressable
+              onPress={() => videoViewRef.current?.enterFullscreen()}
+              className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
+            >
+              <Maximize2 color="#FFFFFF" size={15} />
+            </Pressable>
+          </View>
         </View>
 
         <View className="mt-3 flex-row flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">

@@ -11,6 +11,11 @@ import {
   extractValidityDays,
   isEnrollmentActiveAndValid,
 } from '../utils/courseValidity.js';
+import { calculateRewardDiscount } from '../utils/rewardsMath.js';
+import {
+  getUserRewardBalance,
+  recordRewardRedemption,
+} from './rewards.routes.js';
 
 const upsertEnrollmentWithValidity = async (params: {
   userId: string;
@@ -68,6 +73,7 @@ const validateCouponSchema = z.object({
 const createOrderSchema = z.object({
   courseId: z.string().uuid(),
   couponCode: z.string().trim().max(40).optional(),
+  useRewards: z.boolean().optional(),
 });
 
 const verifyPaymentSchema = z.object({
@@ -77,6 +83,7 @@ const verifyPaymentSchema = z.object({
   razorpaySignature: z.string().min(1),
   isMock: z.boolean().optional(),
   couponCode: z.string().trim().max(40).optional(),
+  useRewards: z.boolean().optional(),
 });
 
 interface EvaluatedCoupon {
@@ -221,7 +228,7 @@ paymentRouter.post(
       }
 
       const user = req.user!;
-      const { courseId, couponCode } = parsed.data;
+      const { courseId, couponCode, useRewards } = parsed.data;
 
       const { data: course, error: courseErr } = await supabaseAdmin
         .from('courses')
@@ -270,6 +277,21 @@ paymentRouter.post(
         finalPriceInr = couponRes.value.finalAmount;
       }
 
+      let rewardDiscountInr = 0;
+      let rewardPointsRedeemed = 0;
+      if (useRewards && finalPriceInr > 0) {
+        const rewardStats = await getUserRewardBalance(user.id);
+        const calc = calculateRewardDiscount(
+          finalPriceInr,
+          rewardStats.balance,
+        );
+        if (calc.eligible) {
+          rewardDiscountInr = calc.discountInr;
+          rewardPointsRedeemed = calc.pointsToRedeem;
+          finalPriceInr = calc.finalAmountInr;
+        }
+      }
+
       const amountPaise = Math.round(finalPriceInr * 100);
 
       // Instant free enrollment when batch fee is 0 or 100% coupon discount applies
@@ -289,6 +311,15 @@ paymentRouter.post(
         }
 
         await incrementCouponUsageSafe(appliedCoupon?.code);
+        if (rewardPointsRedeemed > 0) {
+          await recordRewardRedemption({
+            userId: user.id,
+            courseId: course.id,
+            paymentId: `free_${Date.now()}`,
+            pointsToRedeem: rewardPointsRedeemed,
+            discountInr: rewardDiscountInr,
+          });
+        }
 
         res.json({
           mode: 'free',
@@ -299,7 +330,10 @@ paymentRouter.post(
           keyId: '',
           courseTitle: course.title,
           couponCode: appliedCoupon?.code ?? null,
-          discountAmount: appliedCoupon?.discountAmount ?? 0,
+          discountAmount:
+            (appliedCoupon?.discountAmount ?? 0) + rewardDiscountInr,
+          rewardDiscountInr,
+          rewardPointsRedeemed,
         });
         return;
       }
@@ -377,6 +411,7 @@ paymentRouter.post(
         razorpaySignature,
         isMock,
         couponCode,
+        useRewards,
       } = parsed.data;
 
       const usingMockFallback =
@@ -420,6 +455,18 @@ paymentRouter.post(
         }
       }
 
+      let rewardPointsRedeemed = 0;
+      let rewardDiscountInr = 0;
+      if (useRewards && paidAmount > 0) {
+        const rewardStats = await getUserRewardBalance(req.user!.id);
+        const calc = calculateRewardDiscount(paidAmount, rewardStats.balance);
+        if (calc.eligible) {
+          rewardPointsRedeemed = calc.pointsToRedeem;
+          rewardDiscountInr = calc.discountInr;
+          paidAmount = calc.finalAmountInr;
+        }
+      }
+
       const enrollErr = await upsertEnrollmentWithValidity({
         userId: req.user!.id,
         courseId,
@@ -433,6 +480,15 @@ paymentRouter.post(
       }
 
       await incrementCouponUsageSafe(appliedCode);
+      if (rewardPointsRedeemed > 0) {
+        await recordRewardRedemption({
+          userId: req.user!.id,
+          courseId,
+          paymentId: razorpayPaymentId,
+          pointsToRedeem: rewardPointsRedeemed,
+          discountInr: rewardDiscountInr,
+        });
+      }
 
       res.json({
         verified: true,

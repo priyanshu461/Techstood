@@ -115,6 +115,9 @@ const createMainWindow = (
     mainWindow.maximize();
   }
 
+  // Global desktop anti-screenshot / anti-screen-recording protection across all screens
+  mainWindow.setContentProtection(true);
+
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
   });

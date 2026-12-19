@@ -66,6 +66,10 @@ import {
   openOrSharePdf,
   type DownloadedNoteItem,
 } from '@/lib/notesStorage';
+import {
+  computeRewardPreviewDiscount,
+  fetchRewardsSummary,
+} from '@/lib/rewardsClient';
 import { extractYouTubeVideoId } from '@/lib/youtube';
 import { supabase } from '@/lib/supabase';
 import {
@@ -195,6 +199,8 @@ export default function CourseDetailScreen() {
     null,
   );
   const [validatingCoupon, setValidatingCoupon] = useState(false);
+  const [rewardBalance, setRewardBalance] = useState(0);
+  const [useRewards, setUseRewards] = useState(false);
 
   // Doubt engine state
   const [doubtQuestion, setDoubtQuestion] = useState('');
@@ -350,6 +356,9 @@ export default function CourseDetailScreen() {
       }
       void getLatestIncompleteWatch(profile?.id, courseId).then((item) => {
         setResumeItem(item);
+      });
+      void fetchRewardsSummary().then((summary) => {
+        setRewardBalance(summary.balance);
       });
       const computedValidity =
         enrollRow && loadedCourse
@@ -665,6 +674,7 @@ export default function CourseDetailScreen() {
         {
           courseId: course.id,
           couponCode: appliedCoupon?.code,
+          useRewards,
         },
       );
 
@@ -720,6 +730,7 @@ export default function CourseDetailScreen() {
         razorpayPaymentId: paymentData.razorpay_payment_id,
         razorpaySignature: paymentData.razorpay_signature,
         couponCode: order.couponCode ?? appliedCoupon?.code,
+        useRewards,
       });
 
       Alert.alert('Enrollment Successful!', 'Batch unlocked. Happy learning!');
@@ -745,6 +756,7 @@ export default function CourseDetailScreen() {
         razorpaySignature: 'mock_signature',
         isMock: true,
         couponCode: mockOrder.couponCode ?? appliedCoupon?.code,
+        useRewards,
       });
 
       setMockOrder(null);
@@ -1001,9 +1013,17 @@ export default function CourseDetailScreen() {
     );
   }
 
-  const effectivePrice = appliedCoupon
+  const priceAfterCoupon = appliedCoupon
     ? appliedCoupon.finalAmount
     : Number(course.price);
+  const rewardPreview = computeRewardPreviewDiscount(
+    priceAfterCoupon,
+    rewardBalance,
+  );
+  const effectivePrice =
+    useRewards && rewardPreview.eligible
+      ? Math.max(0, priceAfterCoupon - rewardPreview.discountInr)
+      : priceAfterCoupon;
 
   return (
     <ScreenSafeArea className="flex-1 bg-brand-paper" edges={['top', 'bottom']}>
@@ -2357,7 +2377,39 @@ export default function CourseDetailScreen() {
 
             {/* Promo Coupon Box for Paid Batches */}
             {Number(course.price) > 0 ? (
-              <View className="mt-5 rounded-2xl border border-brand-border bg-white p-4">
+              <View className="mt-5 gap-3">
+                <View className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                  <View className="flex-row items-center justify-between">
+                    <View className="flex-1 pr-2">
+                      <Text className="text-xs font-extrabold uppercase text-amber-900">
+                        Reward Points ({rewardBalance} pts)
+                      </Text>
+                      <Text className="mt-0.5 text-[11px] font-medium text-amber-800">
+                        {rewardPreview.eligible
+                          ? `Apply ${rewardPreview.pointsToRedeem} pts to save ₹${rewardPreview.discountInr} instantly!`
+                          : rewardPreview.reason}
+                      </Text>
+                    </View>
+                    <Pressable
+                      disabled={!rewardPreview.eligible}
+                      onPress={() => setUseRewards((prev) => !prev)}
+                      className={`rounded-xl px-3.5 py-2 ${
+                        !rewardPreview.eligible
+                          ? 'bg-slate-200 opacity-60'
+                          : useRewards
+                            ? 'bg-brand-success'
+                            : 'bg-brand-crimson'
+                      }`}
+                    >
+                      <Text className="text-[11px] font-extrabold text-white">
+                        {useRewards && rewardPreview.eligible
+                          ? `Applied -₹${rewardPreview.discountInr}`
+                          : 'Apply'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+                <View className="rounded-2xl border border-brand-border bg-white p-4">
                 <View className="flex-row items-center gap-1.5">
                   <Tag color="#D9232D" size={14} />
                   <Text className="text-xs font-extrabold uppercase text-brand-ink">
@@ -2413,6 +2465,7 @@ export default function CourseDetailScreen() {
                     </Pressable>
                   </View>
                 )}
+                </View>
               </View>
             ) : null}
 

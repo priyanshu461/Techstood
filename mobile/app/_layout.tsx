@@ -4,6 +4,7 @@ import { ActivityIndicator, AppState, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { usePreventScreenCapture } from 'expo-screen-capture';
 import { PermissionsPromptModal } from '@/components/PermissionsPromptModal';
 import {
   UpdatePromptModal,
@@ -20,6 +21,8 @@ import { useAuthStore } from '@/store/useAuthStore';
 const PERIODIC_CHECK_MS = 30 * 60 * 1000;
 
 export default function RootLayout() {
+  // Global OS screenshot / screen-recording protection across the entire TechStood app
+  usePreventScreenCapture();
   const session = useAuthStore((s) => s.session);
   const profile = useAuthStore((s) => s.profile);
   const isLoading = useAuthStore((s) => s.isLoading);

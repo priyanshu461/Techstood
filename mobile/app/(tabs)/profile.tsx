@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import {
+  Award,
   Bell,
   BookOpen,
   CalendarCheck,
@@ -27,6 +28,10 @@ import {
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { extractCourseMetadata } from '@/lib/courseSubjects';
 import { getEnrollmentValidityInfo } from '@/lib/courseValidity';
+import {
+  fetchRewardsSummary,
+  type RewardsSummary,
+} from '@/lib/rewardsClient';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { Course } from '@/types';
@@ -55,12 +60,14 @@ export default function ProfileScreen() {
   });
   const [latestPurchase, setLatestPurchase] =
     useState<LatestPurchaseSummary | null>(null);
+  const [rewards, setRewards] = useState<RewardsSummary | null>(null);
 
   useFocusEffect(
     useCallback(() => {
       if (!profile?.id) return;
 
       void refreshUnreadNotifications(profile.id);
+      void fetchRewardsSummary().then((summary) => setRewards(summary));
 
       void Promise.all([
         supabase
@@ -293,6 +300,47 @@ export default function ProfileScreen() {
               </View>
             );
           })() : null}
+
+          {/* TechStood Reward Coins Wallet */}
+          {rewards ? (
+            <View className="mt-4 overflow-hidden rounded-3xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
+              <View className="flex-row items-center justify-between">
+                <View className="flex-row items-center gap-2">
+                  <View className="h-9 w-9 items-center justify-center rounded-xl bg-amber-400/25">
+                    <Award color="#B45309" size={19} />
+                  </View>
+                  <View>
+                    <Text className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                      TechStood Reward Points
+                    </Text>
+                    <Text className="text-lg font-extrabold text-brand-ink">
+                      {rewards.balance.toLocaleString('en-IN')} pts{' '}
+                      <Text className="text-xs font-bold text-amber-700">
+                        (= ₹{rewards.rupeeValue} off)
+                      </Text>
+                    </Text>
+                  </View>
+                </View>
+                <View className="rounded-full bg-white px-2.5 py-1">
+                  <Text className="text-[9px] font-extrabold uppercase text-amber-800">
+                    Min ₹{rewards.minOrderAmount}
+                  </Text>
+                </View>
+              </View>
+
+              <View className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-amber-200/70">
+                <View
+                  style={{
+                    width: `${Math.min(100, rewards.balance % 100)}%`,
+                  }}
+                  className="h-full rounded-full bg-amber-600"
+                />
+              </View>
+              <Text className="mt-2 text-[10px] font-semibold text-amber-900">
+                Earn: +5 pts/Class • +2 pts/PDF • +30 pts/Mock Test • 100 pts = ₹1 discount on batches ≥ ₹{rewards.minOrderAmount}.
+              </Text>
+            </View>
+          ) : null}
 
           {/* Attendance Summary */}
           <View className="mt-4 flex-row gap-3">
