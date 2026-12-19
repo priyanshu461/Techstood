@@ -4,6 +4,7 @@ import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BookOpen,
+  ClipboardCheck,
   FileText,
   Home,
   LayoutDashboard,
@@ -70,6 +71,15 @@ export default function TabsLayout() {
           title: batchesTitle,
           tabBarIcon: ({ color, size }) => (
             <BookOpen color={color} size={size} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="tests"
+        options={{
+          title: 'Tests',
+          tabBarIcon: ({ color, size }) => (
+            <ClipboardCheck color={color} size={size} />
           ),
         }}
       />

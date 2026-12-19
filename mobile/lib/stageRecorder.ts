@@ -130,3 +130,34 @@ export class WebStageRecorder {
     });
   }
 }
+
+/**
+ * Triggers a local file download on Web / Electron Desktop so the teacher's
+ * recorded class is always saved safely on their device first before/alongside uploading.
+ */
+export const downloadRecordedBlobLocally = (
+  blob: Blob,
+  fileName: string,
+): boolean => {
+  if (
+    Platform.OS !== 'web' ||
+    typeof window === 'undefined' ||
+    typeof document === 'undefined'
+  ) {
+    return false;
+  }
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    return true;
+  } catch {
+    return false;
+  }
+};

@@ -12,6 +12,7 @@ import { usePathname, useRouter } from 'expo-router';
 import {
   Bell,
   BookOpen,
+  ClipboardCheck,
   Download,
   FileText,
   Gift,
@@ -67,6 +68,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
     if (
       href === '/' ||
       href === '/batches' ||
+      href === '/tests' ||
       href === '/notes' ||
       href === '/profile'
     ) {
@@ -135,6 +137,12 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       href: '/batches',
       activeMatch: (p) => p.includes('batches'),
       icon: BookOpen,
+    },
+    {
+      label: 'Mock Tests',
+      href: '/tests',
+      activeMatch: (p) => p.includes('/tests'),
+      icon: ClipboardCheck,
     },
     {
       label: 'Offline Downloads',

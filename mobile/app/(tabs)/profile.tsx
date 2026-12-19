@@ -9,6 +9,7 @@ import {
 import { useFocusEffect, useRouter, type Href } from 'expo-router';
 import {
   Bell,
+  BookOpen,
   CalendarCheck,
   ChevronRight,
   Download,
@@ -17,14 +18,27 @@ import {
   LogOut,
   Mail,
   Phone,
+  Receipt,
   Settings,
   Shield,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react-native';
 import { ResponsiveShell } from '@/components/ResponsiveShell';
+import { extractCourseMetadata } from '@/lib/courseSubjects';
+import { getEnrollmentValidityInfo } from '@/lib/courseValidity';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
+import type { Course } from '@/types';
+
+interface LatestPurchaseSummary {
+  enrollmentId: string;
+  course: Course;
+  enrolledAt: string;
+  expiresAt: string | null;
+  paidAmount: number;
+  couponCode: string | null;
+}
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -39,28 +53,65 @@ export default function ProfileScreen() {
     sessionsAttended: 0,
     totalMinutes: 0,
   });
+  const [latestPurchase, setLatestPurchase] =
+    useState<LatestPurchaseSummary | null>(null);
 
   useFocusEffect(
     useCallback(() => {
       if (!profile?.id) return;
 
-      refreshUnreadNotifications(profile.id);
+      void refreshUnreadNotifications(profile.id);
 
-      supabase
-        .from('session_attendance')
-        .select('duration_seconds')
-        .eq('user_id', profile.id)
-        .then(({ data }) => {
-          const rows = (data as Array<{ duration_seconds: number }>) ?? [];
-          const totalSecs = rows.reduce(
-            (sum, row) => sum + Number(row.duration_seconds ?? 0),
-            0,
-          );
-          setAttendanceSummary({
-            sessionsAttended: rows.length,
-            totalMinutes: Math.round(totalSecs / 60),
-          });
+      void Promise.all([
+        supabase
+          .from('session_attendance')
+          .select('duration_seconds')
+          .eq('user_id', profile.id),
+        supabase
+          .from('enrollments')
+          .select(
+            'id, enrolled_at, paid_amount, coupon_code, course:courses(*, teacher:profiles!courses_teacher_id_fkey(id, full_name, avatar_url))',
+          )
+          .eq('user_id', profile.id)
+          .eq('status', 'active')
+          .order('enrolled_at', { ascending: false })
+          .limit(1)
+          .maybeSingle<{
+            id: string;
+            enrolled_at: string;
+            paid_amount?: number | null;
+            coupon_code?: string | null;
+            course: Course | null;
+          }>(),
+      ]).then(([attRes, enrollRes]) => {
+        const rows =
+          (attRes.data as Array<{ duration_seconds: number }>) ?? [];
+        const totalSecs = rows.reduce(
+          (sum, row) => sum + Number(row.duration_seconds ?? 0),
+          0,
+        );
+        setAttendanceSummary({
+          sessionsAttended: rows.length,
+          totalMinutes: Math.round(totalSecs / 60),
         });
+
+        const enr = enrollRes.data;
+        if (enr?.course) {
+          setLatestPurchase({
+            enrollmentId: enr.id,
+            course: enr.course,
+            enrolledAt: enr.enrolled_at,
+            expiresAt: null,
+            paidAmount:
+              enr.paid_amount !== null && enr.paid_amount !== undefined
+                ? Number(enr.paid_amount)
+                : Number(enr.course.price ?? 0),
+            couponCode: enr.coupon_code ?? null,
+          });
+        } else {
+          setLatestPurchase(null);
+        }
+      });
     }, [profile?.id, refreshUnreadNotifications]),
   );
 
@@ -142,6 +193,106 @@ export default function ProfileScreen() {
               ) : null}
             </View>
           </View>
+
+          {/* Latest Purchased Course Card (with Quick Overview & Invoice Access) */}
+          {latestPurchase ? (() => {
+            const valInfo = getEnrollmentValidityInfo({
+              courseValidityDays: latestPurchase.course.validity_days,
+              courseDescription: latestPurchase.course.description,
+              enrolledAt: latestPurchase.enrolledAt,
+              expiresAt: latestPurchase.expiresAt,
+            });
+            const meta = extractCourseMetadata(latestPurchase.course);
+            return (
+              <View className="mt-4 overflow-hidden rounded-3xl border border-brand-border bg-white shadow-sm">
+                <View className="flex-row items-center justify-between bg-brand-indigo px-4 py-2.5">
+                  <View className="flex-row items-center gap-1.5">
+                    <BookOpen color="#FBBF24" size={14} />
+                    <Text className="text-[10px] font-extrabold uppercase tracking-wider text-brand-saffron">
+                      Latest Purchased Course
+                    </Text>
+                  </View>
+                  <View className="rounded-full bg-white/15 px-2.5 py-0.5">
+                    <Text className="text-[10px] font-bold text-white">
+                      {valInfo.badgeText}
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="p-4">
+                  <View className="flex-row items-start gap-3">
+                    {latestPurchase.course.thumbnail_url ? (
+                      <Image
+                        source={{ uri: latestPurchase.course.thumbnail_url }}
+                        style={{ width: 68, height: 52, borderRadius: 12 }}
+                        resizeMode="cover"
+                        className="rounded-xl bg-slate-100"
+                      />
+                    ) : (
+                      <View className="h-[52px] w-[68px] items-center justify-center rounded-xl bg-red-50">
+                        <BookOpen color="#D9232D" size={22} />
+                      </View>
+                    )}
+                    <View className="flex-1">
+                      <Text
+                        numberOfLines={2}
+                        className="text-sm font-extrabold text-brand-ink"
+                      >
+                        {latestPurchase.course.title}
+                      </Text>
+                      <Text className="mt-0.5 text-[11px] font-medium text-brand-muted">
+                        Purchased{' '}
+                        {new Date(
+                          latestPurchase.enrolledAt,
+                        ).toLocaleDateString('en-IN')}{' '}
+                        • Paid ₹{latestPurchase.paidAmount.toLocaleString('en-IN')}
+                        {meta.subjects.length > 0
+                          ? ` • ${meta.subjects.length} Subjects`
+                          : ''}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View className="mt-3.5 flex-row gap-2">
+                    <Pressable
+                      onPress={() =>
+                        router.push({
+                          pathname: '/course/[courseId]',
+                          params: {
+                            courseId: latestPurchase.course.id,
+                            tab: 'overview',
+                          },
+                        } as Href)
+                      }
+                      className="flex-1 items-center rounded-xl bg-brand-crimson py-2.5"
+                    >
+                      <Text className="text-xs font-extrabold text-white">
+                        Open Overview
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() =>
+                        router.push({
+                          pathname: '/course/[courseId]',
+                          params: {
+                            courseId: latestPurchase.course.id,
+                            tab: 'overview',
+                            showInvoice: '1',
+                          },
+                        } as Href)
+                      }
+                      className="flex-row items-center justify-center gap-1.5 rounded-xl border border-brand-border bg-slate-50 px-3.5 py-2.5"
+                    >
+                      <Receipt color="#0F172A" size={14} />
+                      <Text className="text-xs font-extrabold text-brand-ink">
+                        Invoice
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            );
+          })() : null}
 
           {/* Attendance Summary */}
           <View className="mt-4 flex-row gap-3">

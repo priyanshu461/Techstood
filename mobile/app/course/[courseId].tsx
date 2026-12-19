@@ -4,6 +4,7 @@ import {
   Alert,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -13,11 +14,13 @@ import {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { ContinueWatchingBar } from '@/components/ContinueWatchingBar';
 import { ScreenSafeArea } from '@/components/ScreenSafeArea';
 import {
   ArrowLeft,
   Bell,
   BellRing,
+  BookOpen,
   CalendarCheck,
   CheckCircle2,
   ClipboardCheck,
@@ -27,11 +30,13 @@ import {
   ExternalLink,
   FileText,
   ImagePlus,
+  Layers,
   Lock,
   Megaphone,
   MessageCircleQuestion,
   PlayCircle,
   Radio,
+  Receipt,
   Send,
   ShieldCheck,
   Tag,
@@ -63,6 +68,11 @@ import {
 } from '@/lib/notesStorage';
 import { extractYouTubeVideoId } from '@/lib/youtube';
 import { supabase } from '@/lib/supabase';
+import {
+  dismissWatchProgress,
+  getLatestIncompleteWatch,
+  type WatchProgressItem,
+} from '@/lib/watchProgress';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
   Course,
@@ -80,6 +90,7 @@ const WATCHED_KEY = 'techstood_watched_lessons_v1';
 const REMINDERS_KEY = 'techstood_session_reminders_v1';
 
 type BatchTab =
+  | 'overview'
   | 'live'
   | 'recorded'
   | 'notes'
@@ -107,9 +118,10 @@ interface AppliedCoupon {
 }
 
 export default function CourseDetailScreen() {
-  const { courseId, tab: paramTab } = useLocalSearchParams<{
+  const { courseId, tab: paramTab, showInvoice } = useLocalSearchParams<{
     courseId: string;
     tab?: string;
+    showInvoice?: string;
   }>();
   const router = useRouter();
   const profile = useAuthStore((s) => s.profile);
@@ -117,6 +129,18 @@ export default function CourseDetailScreen() {
   const [course, setCourse] = useState<Course | null>(null);
   const [validityInfo, setValidityInfo] =
     useState<EnrollmentValidityInfo | null>(null);
+  const [enrollmentDetails, setEnrollmentDetails] = useState<{
+    id: string;
+    enrolledAt: string;
+    expiresAt: string | null;
+    paidAmount: number;
+    couponCode: string | null;
+    paymentId: string | null;
+  } | null>(null);
+  const [resumeItem, setResumeItem] = useState<WatchProgressItem | null>(null);
+  const [invoiceModalOpen, setInvoiceModalOpen] = useState(
+    showInvoice === '1',
+  );
   const [coTeachers, setCoTeachers] = useState<CourseTeacher[]>([]);
   const [sessions, setSessions] = useState<LiveSession[]>([]);
   const [curriculum, setCurriculum] = useState<CurriculumPreviewItem[]>([]);
@@ -140,13 +164,14 @@ export default function CourseDetailScreen() {
   >({});
 
   const initialTab: BatchTab =
+    paramTab === 'live' ||
     paramTab === 'recorded' ||
     paramTab === 'notes' ||
     paramTab === 'tests' ||
     paramTab === 'doubts' ||
     paramTab === 'announcements'
       ? paramTab
-      : 'live';
+      : 'overview';
   const [activeTab, setActiveTab] = useState<BatchTab>(initialTab);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<string>('All');
   const [selectedTestCategory, setSelectedTestCategory] = useState<
@@ -304,7 +329,28 @@ export default function CourseDetailScreen() {
         id: string;
         enrolled_at?: string;
         expires_at?: string | null;
+        paid_amount?: number | null;
+        coupon_code?: string | null;
+        razorpay_payment_id?: string | null;
       } | null;
+      if (enrollRow && loadedCourse) {
+        setEnrollmentDetails({
+          id: enrollRow.id,
+          enrolledAt: enrollRow.enrolled_at ?? new Date().toISOString(),
+          expiresAt: enrollRow.expires_at ?? null,
+          paidAmount:
+            enrollRow.paid_amount !== null && enrollRow.paid_amount !== undefined
+              ? Number(enrollRow.paid_amount)
+              : Number(loadedCourse.price ?? 0),
+          couponCode: enrollRow.coupon_code ?? null,
+          paymentId: enrollRow.razorpay_payment_id ?? null,
+        });
+      } else {
+        setEnrollmentDetails(null);
+      }
+      void getLatestIncompleteWatch(profile?.id, courseId).then((item) => {
+        setResumeItem(item);
+      });
       const computedValidity =
         enrollRow && loadedCourse
           ? getEnrollmentValidityInfo({
@@ -1021,6 +1067,7 @@ export default function CourseDetailScreen() {
           >
             {(
               [
+                { id: 'overview', label: 'Overview', icon: Layers },
                 { id: 'live', label: `Live (${sessions.length})`, icon: Radio },
                 {
                   id: 'recorded',
@@ -1111,6 +1158,370 @@ export default function CourseDetailScreen() {
                   );
                 })}
               </ScrollView>
+            ) : null}
+
+            {/* Batch Continue Watching Status Bar */}
+            {resumeItem ? (
+              <ContinueWatchingBar
+                item={resumeItem}
+                compact
+                onDismiss={(key) => {
+                  setResumeItem(null);
+                  void dismissWatchProgress(profile?.id, key);
+                }}
+              />
+            ) : null}
+
+            {/* TAB 0: OVERVIEW (Batch Details + Validity + Invoice + Interactive Subject Hub) */}
+            {activeTab === 'overview' ? (
+              <View className="gap-4">
+                {/* Course Description & Key Metrics */}
+                <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
+                  <View className="flex-row items-center gap-2">
+                    <BookOpen color="#D9232D" size={18} />
+                    <Text className="text-base font-extrabold text-brand-ink">
+                      Batch Overview
+                    </Text>
+                  </View>
+                  <Text className="mt-2 text-xs leading-5 text-slate-600">
+                    {courseMeta?.cleanDescription ||
+                      'Complete structured preparation batch with live interactive classes, recorded HD lectures, PDF study notes, and CBT mock tests.'}
+                  </Text>
+
+                  <View className="mt-4 flex-row flex-wrap gap-2">
+                    <View className="min-w-[90px] flex-1 rounded-2xl bg-red-50 p-3">
+                      <Text className="text-[10px] font-bold uppercase text-brand-crimson">
+                        Live Classes
+                      </Text>
+                      <Text className="mt-0.5 text-lg font-extrabold text-brand-ink">
+                        {sessions.length}
+                      </Text>
+                    </View>
+                    <View className="min-w-[90px] flex-1 rounded-2xl bg-indigo-50 p-3">
+                      <Text className="text-[10px] font-bold uppercase text-brand-indigo">
+                        Recorded
+                      </Text>
+                      <Text className="mt-0.5 text-lg font-extrabold text-brand-ink">
+                        {lessons.length}
+                      </Text>
+                    </View>
+                    <View className="min-w-[90px] flex-1 rounded-2xl bg-emerald-50 p-3">
+                      <Text className="text-[10px] font-bold uppercase text-brand-success">
+                        PDF Notes
+                      </Text>
+                      <Text className="mt-0.5 text-lg font-extrabold text-brand-ink">
+                        {pdfLessons.length}
+                      </Text>
+                    </View>
+                    <View className="min-w-[90px] flex-1 rounded-2xl bg-amber-50 p-3">
+                      <Text className="text-[10px] font-bold uppercase text-amber-700">
+                        Mock Tests
+                      </Text>
+                      <Text className="mt-0.5 text-lg font-extrabold text-brand-ink">
+                        {mockTests.length}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Validity & Payment Invoice Card */}
+                {enrollmentDetails ? (
+                  <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
+                    <View className="flex-row items-center justify-between">
+                      <View className="flex-row items-center gap-2">
+                        <Receipt color="#3730A3" size={18} />
+                        <Text className="text-base font-extrabold text-brand-ink">
+                          Validity & Payment Invoice
+                        </Text>
+                      </View>
+                      <View className="rounded-full bg-emerald-50 px-2.5 py-0.5">
+                        <Text className="text-[10px] font-extrabold uppercase text-brand-success">
+                          Active Paid
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View className="mt-3 gap-2 rounded-2xl bg-slate-50 p-3.5">
+                      <View className="flex-row justify-between">
+                        <Text className="text-xs font-medium text-brand-muted">
+                          Receipt / Order ID
+                        </Text>
+                        <Text className="text-xs font-extrabold text-brand-ink">
+                          #TS-{enrollmentDetails.id.slice(0, 8).toUpperCase()}
+                        </Text>
+                      </View>
+                      <View className="flex-row justify-between">
+                        <Text className="text-xs font-medium text-brand-muted">
+                          Purchase Date
+                        </Text>
+                        <Text className="text-xs font-bold text-brand-ink">
+                          {new Date(
+                            enrollmentDetails.enrolledAt,
+                          ).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </Text>
+                      </View>
+                      <View className="flex-row justify-between">
+                        <Text className="text-xs font-medium text-brand-muted">
+                          Course Validity
+                        </Text>
+                        <Text className="text-xs font-extrabold text-brand-crimson">
+                          {validityInfo?.badgeText ?? 'Active'}
+                          {validityInfo?.expiresAt
+                            ? ` (till ${new Date(
+                                validityInfo.expiresAt,
+                              ).toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: 'short',
+                                year: 'numeric',
+                              })})`
+                            : ''}
+                        </Text>
+                      </View>
+                      <View className="flex-row justify-between border-t border-slate-200 pt-2">
+                        <Text className="text-xs font-bold text-brand-ink">
+                          Amount Paid
+                        </Text>
+                        <Text className="text-sm font-extrabold text-brand-success">
+                          {enrollmentDetails.paidAmount === 0
+                            ? 'FREE'
+                            : `₹${enrollmentDetails.paidAmount.toLocaleString('en-IN')}`}
+                          {enrollmentDetails.couponCode
+                            ? ` (${enrollmentDetails.couponCode})`
+                            : ''}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Pressable
+                      onPress={() => setInvoiceModalOpen(true)}
+                      className="mt-3 flex-row items-center justify-center gap-1.5 rounded-xl bg-brand-indigo py-2.5"
+                    >
+                      <Download color="#FFFFFF" size={14} />
+                      <Text className="text-xs font-extrabold text-white">
+                        View / Download Invoice
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                {/* Interactive Admin-Defined Subjects Hub */}
+                <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
+                  <View className="flex-row items-center justify-between">
+                    <View className="flex-row items-center gap-2">
+                      <Layers color="#D9232D" size={18} />
+                      <Text className="text-base font-extrabold text-brand-ink">
+                        Subjects & Syllabus ({mergedSubjects.length})
+                      </Text>
+                    </View>
+                    <Text className="text-[11px] font-bold text-brand-muted">
+                      Tap to open
+                    </Text>
+                  </View>
+
+                  {mergedSubjects.length === 0 ? (
+                    <Text className="mt-2 text-xs text-brand-muted">
+                      Admin/Faculty have not added subject folders yet. Use the Live, Recorded, Notes, and Tests tabs above to access all content.
+                    </Text>
+                  ) : (
+                    <View className="mt-3 gap-2.5">
+                      {mergedSubjects.map((sub) => {
+                        const subKey = sub.name.toLowerCase();
+                        const subLiveCount = sessions.filter(
+                          (s) => getSessionSubject(s).toLowerCase() === subKey,
+                        ).length;
+                        const subVodCount = lessons.filter(
+                          (l) =>
+                            (l.subject || 'General').trim().toLowerCase() ===
+                            subKey,
+                        ).length;
+                        const subPdfCount = pdfLessons.filter(
+                          (l) =>
+                            (l.subject || 'General').trim().toLowerCase() ===
+                            subKey,
+                        ).length;
+                        const subTestCount = mockTests.filter((t) =>
+                          extractTestMetadata(t).subjects.some(
+                            (ts) => ts.toLowerCase() === subKey,
+                          ),
+                        ).length;
+                        return (
+                          <View
+                            key={sub.id}
+                            className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5"
+                          >
+                            <View className="flex-row items-center justify-between">
+                              <View className="flex-1 pr-2">
+                                <Text className="text-sm font-extrabold text-brand-ink">
+                                  {sub.name}
+                                </Text>
+                                {sub.teacherName ? (
+                                  <Text className="mt-0.5 text-[11px] font-bold text-brand-indigo">
+                                    Faculty: {sub.teacherName}
+                                  </Text>
+                                ) : null}
+                                {sub.topics.length > 0 ? (
+                                  <Text
+                                    numberOfLines={2}
+                                    className="mt-0.5 text-[10px] text-slate-500"
+                                  >
+                                    Topics: {sub.topics.join(' • ')}
+                                  </Text>
+                                ) : null}
+                              </View>
+                            </View>
+                            <View className="mt-2.5 flex-row flex-wrap gap-1.5">
+                              <Pressable
+                                onPress={() => {
+                                  setSelectedSubjectFilter(sub.name);
+                                  setActiveTab('recorded');
+                                }}
+                                className="rounded-lg bg-brand-crimson px-3 py-1.5"
+                              >
+                                <Text className="text-[10px] font-extrabold text-white">
+                                  Classes ({subVodCount + subLiveCount})
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() => {
+                                  setSelectedSubjectFilter(sub.name);
+                                  setActiveTab('notes');
+                                }}
+                                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5"
+                              >
+                                <Text className="text-[10px] font-extrabold text-brand-ink">
+                                  PDFs ({subPdfCount})
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() => {
+                                  setActiveTab('tests');
+                                }}
+                                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5"
+                              >
+                                <Text className="text-[10px] font-extrabold text-brand-ink">
+                                  Tests ({subTestCount})
+                                </Text>
+                              </Pressable>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
+
+                {/* Printable / Shareable Invoice Modal */}
+                <Modal
+                  visible={invoiceModalOpen}
+                  transparent
+                  animationType="fade"
+                  onRequestClose={() => setInvoiceModalOpen(false)}
+                >
+                  <View className="flex-1 items-center justify-center bg-black/55 p-5">
+                    <View className="w-full max-w-md rounded-3xl bg-white p-6 shadow-xl">
+                      <View className="flex-row items-center justify-between border-b border-slate-200 pb-3">
+                        <View>
+                          <Text className="text-[10px] font-extrabold uppercase tracking-wider text-brand-crimson">
+                            Official Tax Receipt
+                          </Text>
+                          <Text className="text-lg font-extrabold text-brand-ink">
+                            TechStood Learning
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={() => setInvoiceModalOpen(false)}
+                          className="h-8 w-8 items-center justify-center rounded-full bg-slate-100"
+                        >
+                          <X color="#0F172A" size={16} />
+                        </Pressable>
+                      </View>
+
+                      {enrollmentDetails ? (
+                        <View className="mt-4 gap-2.5">
+                          <View className="flex-row justify-between">
+                            <Text className="text-xs text-slate-500">Invoice #</Text>
+                            <Text className="text-xs font-extrabold text-brand-ink">
+                              TS-{enrollmentDetails.id.slice(0, 8).toUpperCase()}
+                            </Text>
+                          </View>
+                          <View className="flex-row justify-between">
+                            <Text className="text-xs text-slate-500">Student</Text>
+                            <Text className="text-xs font-bold text-brand-ink">
+                              {profile?.full_name || profile?.email || 'Learner'}
+                            </Text>
+                          </View>
+                          <View className="flex-row justify-between">
+                            <Text className="text-xs text-slate-500">Batch</Text>
+                            <Text className="flex-1 pl-3 text-right text-xs font-bold text-brand-ink">
+                              {course.title}
+                            </Text>
+                          </View>
+                          <View className="flex-row justify-between">
+                            <Text className="text-xs text-slate-500">Purchased On</Text>
+                            <Text className="text-xs font-bold text-brand-ink">
+                              {new Date(enrollmentDetails.enrolledAt).toLocaleString('en-IN')}
+                            </Text>
+                          </View>
+                          {enrollmentDetails.paymentId ? (
+                            <View className="flex-row justify-between">
+                              <Text className="text-xs text-slate-500">Payment Ref</Text>
+                              <Text className="text-[11px] font-bold text-slate-700">
+                                {enrollmentDetails.paymentId}
+                              </Text>
+                            </View>
+                          ) : null}
+                          <View className="flex-row justify-between border-t border-slate-200 pt-2.5">
+                            <Text className="text-sm font-extrabold text-brand-ink">
+                              Total Paid
+                            </Text>
+                            <Text className="text-base font-extrabold text-brand-success">
+                              {enrollmentDetails.paidAmount === 0
+                                ? 'FREE'
+                                : `₹${enrollmentDetails.paidAmount.toLocaleString('en-IN')}`}
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null}
+
+                      <View className="mt-5 flex-row gap-2">
+                        <Pressable
+                          onPress={() => {
+                            if (
+                              Platform.OS === 'web' &&
+                              typeof window !== 'undefined' &&
+                              window.print
+                            ) {
+                              window.print();
+                            } else {
+                              Alert.alert(
+                                'Invoice Ready',
+                                `Receipt #TS-${enrollmentDetails?.id.slice(0, 8).toUpperCase() || '0000'} verified for ${course.title}. Take a screenshot or open TechStood Web/Desktop to print PDF.`,
+                              );
+                            }
+                          }}
+                          className="flex-1 items-center rounded-xl bg-brand-crimson py-3"
+                        >
+                          <Text className="text-xs font-extrabold text-white">
+                            {Platform.OS === 'web' ? 'Print / Save PDF' : 'Save Receipt Info'}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => setInvoiceModalOpen(false)}
+                          className="items-center justify-center rounded-xl bg-slate-100 px-4 py-3"
+                        >
+                          <Text className="text-xs font-extrabold text-brand-ink">
+                            Close
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+                </Modal>
+              </View>
             ) : null}
 
             {/* TAB 1: LIVE CLASSES */}

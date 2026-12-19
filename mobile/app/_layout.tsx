@@ -183,9 +183,15 @@ export default function RootLayout() {
     bootstrap();
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      async (_event, nextSession) => {
+      (_event, nextSession) => {
         if (!active) return;
-        await syncAuthSession(nextSession);
+        // CRITICAL: Never await Supabase DB calls directly inside onAuthStateChange
+        // (@supabase/supabase-js v2 holds the GoTrue lock during listener callbacks).
+        setTimeout(() => {
+          if (active) {
+            void syncAuthSession(nextSession);
+          }
+        }, 0);
       },
     );
 
@@ -220,34 +226,36 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="dark" backgroundColor="#FFFFFF" />
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="course/[courseId]" />
-        <Stack.Screen name="course/player" />
-        <Stack.Screen name="course/test/[testId]" />
-        <Stack.Screen name="classroom/[sessionId]" />
-        <Stack.Screen name="studio/index" />
-        <Stack.Screen name="notifications/index" />
-        <Stack.Screen name="free-material/index" />
-        <Stack.Screen name="edit-profile/index" />
-        <Stack.Screen name="settings/index" />
-        <Stack.Screen name="legal/index" />
-      </Stack>
-      <PermissionsPromptModal
-        visible={showPermissionsModal}
-        onDismiss={() => setShowPermissionsModal(false)}
-      />
-      <UpdatePromptModal
-        prompt={showPermissionsModal ? null : activeUpdatePrompt}
-        onDismiss={() => {
-          if (activeUpdatePrompt?.kind === 'desktop') {
-            dismissedDesktopVerRef.current = activeUpdatePrompt.version;
-          }
-          setActiveUpdatePrompt(null);
-        }}
-      />
+      <View className="flex-1 bg-brand-paper">
+        <StatusBar style="dark" backgroundColor="#FFFFFF" />
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="(auth)" />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="course/[courseId]" />
+          <Stack.Screen name="course/player" />
+          <Stack.Screen name="course/test/[testId]" />
+          <Stack.Screen name="classroom/[sessionId]" />
+          <Stack.Screen name="studio/index" />
+          <Stack.Screen name="notifications/index" />
+          <Stack.Screen name="free-material/index" />
+          <Stack.Screen name="edit-profile/index" />
+          <Stack.Screen name="settings/index" />
+          <Stack.Screen name="legal/index" />
+        </Stack>
+        <PermissionsPromptModal
+          visible={showPermissionsModal}
+          onDismiss={() => setShowPermissionsModal(false)}
+        />
+        <UpdatePromptModal
+          prompt={showPermissionsModal ? null : activeUpdatePrompt}
+          onDismiss={() => {
+            if (activeUpdatePrompt?.kind === 'desktop') {
+              dismissedDesktopVerRef.current = activeUpdatePrompt.version;
+            }
+            setActiveUpdatePrompt(null);
+          }}
+        />
+      </View>
     </SafeAreaProvider>
   );
 }

@@ -52,8 +52,15 @@ import {
   X,
   Youtube,
 } from 'lucide-react-native';
+import { ContinueWatchingBar } from '@/components/ContinueWatchingBar';
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { api } from '@/lib/api';
+import { readFastCache, writeFastCache } from '@/lib/fastCache';
+import {
+  dismissWatchProgress,
+  getLatestIncompleteWatch,
+  type WatchProgressItem,
+} from '@/lib/watchProgress';
 import {
   encodeCourseMetadataDescription,
   extractCourseMetadata,
@@ -203,6 +210,7 @@ export default function HomeScreen() {
 
   // Student Popular / Featured Tests
   const [featuredTests, setFeaturedTests] = useState<MockTest[]>([]);
+  const [resumeItem, setResumeItem] = useState<WatchProgressItem | null>(null);
 
   // Admin Multi-Teacher Subject Faculty Modal
   const [facultyModalCourse, setFacultyModalCourse] = useState<Course | null>(
@@ -502,7 +510,22 @@ export default function HomeScreen() {
         return;
       }
 
-      // Default: Student marketplace
+      // Default: Student marketplace (stale-while-revalidate for instant post-login load)
+      const studentCacheKey = `techstood_student_home_v1:${profile?.id || 'anon'}`;
+      const cachedHome = await readFastCache<{
+        courses: Course[];
+        featuredTests: MockTest[];
+        banners: HomeBanner[];
+        enrolledIds: string[];
+      }>(studentCacheKey);
+      if (cachedHome) {
+        setCourses(cachedHome.courses);
+        setFeaturedTests(cachedHome.featuredTests);
+        setHomeBanners(cachedHome.banners);
+        setEnrolledIds(new Set(cachedHome.enrolledIds));
+        setLoading(false);
+      }
+
       const [
         coursesRes,
         sessionsRes,
@@ -511,6 +534,7 @@ export default function HomeScreen() {
         bannersRes,
         settingsRes,
         testsRes,
+        latestResume,
       ] = await Promise.all([
         supabase
           .from('courses')
@@ -556,22 +580,34 @@ export default function HomeScreen() {
           .eq('is_published', true)
           .order('created_at', { ascending: false })
           .limit(24),
+        getLatestIncompleteWatch(profile?.id),
       ]);
 
-      setCourses((coursesRes.data as unknown as Course[]) ?? []);
+      const nextCourses = (coursesRes.data as unknown as Course[]) ?? [];
+      const nextBanners = (bannersRes.data as HomeBanner[]) ?? [];
+      const nextEnrolledIds = (enrollmentsRes.data ?? []).map(
+        (row) => row.course_id,
+      );
+      setCourses(nextCourses);
       setLiveSessions((sessionsRes.data as unknown as LiveSession[]) ?? []);
-      setHomeBanners((bannersRes.data as HomeBanner[]) ?? []);
+      setHomeBanners(nextBanners);
       setAppSettings(settingsRes.data ?? null);
       const publishedTests = (testsRes.data as MockTest[]) ?? [];
       const prioritizedTests = [
         ...publishedTests.filter((t) => extractTestMetadata(t).isFeatured),
         ...publishedTests.filter((t) => !extractTestMetadata(t).isFeatured),
-      ];
-      setFeaturedTests(prioritizedTests.slice(0, 8));
-      setEnrolledIds(
-        new Set((enrollmentsRes.data ?? []).map((row) => row.course_id)),
-      );
+      ].slice(0, 8);
+      setFeaturedTests(prioritizedTests);
+      setResumeItem(latestResume);
+      setEnrolledIds(new Set(nextEnrolledIds));
       setLessonCounts(countsRes.lessonCounts ?? {});
+
+      void writeFastCache(studentCacheKey, {
+        courses: nextCourses,
+        featuredTests: prioritizedTests,
+        banners: nextBanners,
+        enrolledIds: nextEnrolledIds,
+      });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -3649,6 +3685,17 @@ export default function HomeScreen() {
               </Pressable>
             </View>
           )}
+
+          {/* Continue Watching Incomplete Class Status Bar */}
+          {resumeItem ? (
+            <ContinueWatchingBar
+              item={resumeItem}
+              onDismiss={(key) => {
+                setResumeItem(null);
+                void dismissWatchProgress(profile?.id, key);
+              }}
+            />
+          ) : null}
 
           {/* Quick Study Hub Tiles */}
           <View className="mb-5 flex-row flex-wrap gap-2.5">

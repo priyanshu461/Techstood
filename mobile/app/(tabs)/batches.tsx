@@ -24,6 +24,7 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react-native';
+import { ContinueWatchingBar } from '@/components/ContinueWatchingBar';
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { api } from '@/lib/api';
 import {
@@ -31,6 +32,11 @@ import {
   formatValidityLabel,
   getEnrollmentValidityInfo,
 } from '@/lib/courseValidity';
+import {
+  dismissWatchProgress,
+  getLatestIncompleteWatch,
+  type WatchProgressItem,
+} from '@/lib/watchProgress';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { Course, LiveSession } from '@/types';
@@ -57,6 +63,7 @@ export default function MyBatchesScreen() {
     Record<string, number>
   >({});
   const [searchQuery, setSearchQuery] = useState('');
+  const [resumeItem, setResumeItem] = useState<WatchProgressItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -71,7 +78,7 @@ export default function MyBatchesScreen() {
         return;
       }
 
-      const [countsRes, liveRes, watchedRaw] = await Promise.all([
+      const [countsRes, liveRes, watchedRaw, latestResume] = await Promise.all([
         api
           .get<{ lessonCounts: Record<string, number> }>(
             '/api/videos/course-counts',
@@ -82,7 +89,9 @@ export default function MyBatchesScreen() {
           .select('course_id')
           .eq('status', 'live'),
         AsyncStorage.getItem(WATCHED_KEY),
+        getLatestIncompleteWatch(profile.id),
       ]);
+      setResumeItem(latestResume);
 
       setLessonCounts(countsRes.lessonCounts ?? {});
       setLiveCourseIds(
@@ -326,6 +335,16 @@ export default function MyBatchesScreen() {
                 />
               </View>
             </View>
+          ) : null}
+
+          {!isAdmin && !isTeacher && resumeItem ? (
+            <ContinueWatchingBar
+              item={resumeItem}
+              onDismiss={(key) => {
+                setResumeItem(null);
+                void dismissWatchProgress(profile?.id, key);
+              }}
+            />
           ) : null}
 
           {loading ? (

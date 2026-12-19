@@ -52,7 +52,10 @@ import { StageGrid } from '@/components/classroom/StageGrid';
 import { WatermarkOverlay } from '@/components/WatermarkOverlay';
 import { api } from '@/lib/api';
 import { getDesktopBridge } from '@/lib/desktopBridge';
-import { WebStageRecorder } from '@/lib/stageRecorder';
+import {
+  WebStageRecorder,
+  downloadRecordedBlobLocally,
+} from '@/lib/stageRecorder';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { LiveSession, StageRole, StreamProvider } from '@/types';
@@ -935,15 +938,26 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
 
       const captured = await stageRecorderRef.current?.stop();
       setIsRecordingStage(false);
+      let savedLocally = false;
 
       if (captured) {
+        const safeSlug = (session.title || 'class')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .slice(0, 40);
+        const fileName = `techstood_${safeSlug}_${session.id.slice(0, 8)}.webm`;
+
+        // 1. Always save a local copy to the teacher's device FIRST
+        savedLocally = downloadRecordedBlobLocally(captured.blob, fileName);
+
+        // 2. Upload straight into Supabase Storage so students can watch under the subject
         try {
           const uploadMeta = await api.post<{
             storagePath: string;
             signedUrl: string;
           }>('/api/videos/upload-url', {
             courseId: session.course_id,
-            fileName: `live_replay_${session.id.slice(0, 8)}.webm`,
+            fileName,
           });
 
           const putRes = await fetch(uploadMeta.signedUrl, {
@@ -955,9 +969,19 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
           if (putRes.ok) {
             recordingPath = uploadMeta.storagePath;
             durationSeconds = captured.durationSeconds;
+          } else if (savedLocally) {
+            Alert.alert(
+              'Saved Locally on Device',
+              `Upload returned HTTP ${putRes.status}. A copy (${fileName}) was saved to your device so you can upload it anytime in Faculty Studio -> Recorded Classes.`,
+            );
           }
         } catch {
-          // Proceed ending session even if recording upload fails
+          if (savedLocally) {
+            Alert.alert(
+              'Saved Locally on Device',
+              `Network interrupted during upload. Your recording (${fileName}) is saved on this device — upload it anytime in Faculty Studio -> Recorded Classes.`,
+            );
+          }
         }
       }
 
@@ -965,6 +989,7 @@ const ClassroomRoomContent: React.FC<ClassroomRoomContentProps> = ({
         sessionId: session.id,
         ...(recordingPath ? { recordingPath } : {}),
         ...(durationSeconds ? { durationSeconds } : {}),
+        ...(session.subject_name ? { subjectName: session.subject_name } : {}),
         publishToRecorded: true,
       });
     } finally {

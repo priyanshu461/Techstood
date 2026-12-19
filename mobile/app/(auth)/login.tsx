@@ -31,11 +31,13 @@ import {
 import { isElectronDesktop } from '@/lib/desktopBridge';
 import { usePwaInstall } from '@/lib/pwa';
 import { supabase } from '@/lib/supabase';
+import { useAuthStore } from '@/store/useAuthStore';
 
 type AuthMode = 'email' | 'phone';
 
 export default function LoginScreen() {
   const router = useRouter();
+  const syncAuthSession = useAuthStore((s) => s.syncAuthSession);
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
   const { canInstall, promptInstall } = usePwaInstall();
@@ -68,12 +70,17 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
       if (error) {
         setErrorMsg(error.message);
+        return;
+      }
+      if (data.session) {
+        await syncAuthSession(data.session);
+        router.replace('/' as never);
       }
     } finally {
       setLoading(false);
@@ -114,13 +121,18 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.verifyOtp({
+      const { data, error } = await supabase.auth.verifyOtp({
         phone: phone.trim(),
         token: otp.trim(),
         type: 'sms',
       });
       if (error) {
         setErrorMsg(error.message);
+        return;
+      }
+      if (data.session) {
+        await syncAuthSession(data.session);
+        router.replace('/' as never);
       }
     } finally {
       setLoading(false);

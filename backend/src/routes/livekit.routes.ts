@@ -30,6 +30,8 @@ const endRoomSchema = z.object({
   recordingPath: z.string().trim().min(1).max(600).optional(),
   youtubeVideoId: z.string().trim().min(5).max(120).optional(),
   durationSeconds: z.number().int().min(0).max(86400).optional(),
+  subjectName: z.string().trim().max(120).optional(),
+  chapter: z.string().trim().max(120).optional(),
   publishToRecorded: z.boolean().optional(),
 });
 
@@ -37,6 +39,8 @@ const attachRecordingSchema = z.object({
   recordingPath: z.string().trim().min(1).max(600).optional(),
   youtubeVideoId: z.string().trim().min(5).max(120).optional(),
   durationSeconds: z.number().int().min(0).max(86400).optional(),
+  subjectName: z.string().trim().max(120).optional(),
+  chapter: z.string().trim().max(120).optional(),
 });
 
 const extractYoutubeIdSafe = (raw: string): string | null => {
@@ -59,6 +63,8 @@ const syncLiveSessionToRecordedLesson = async (params: {
   };
   recordingUrl: string;
   durationSeconds?: number;
+  subjectName?: string;
+  chapter?: string;
 }) => {
   const isYt = params.recordingUrl.startsWith('youtube:');
   const ytId = isYt
@@ -100,14 +106,19 @@ const syncLiveSessionToRecordedLesson = async (params: {
   const sessionMeta = courseRow
     ? extractCourseMeta(courseRow).classAssignments[params.session.id]
     : undefined;
-  const resolvedSubject = sessionMeta?.subject?.trim() || 'Live Replay';
+  const resolvedSubject =
+    params.subjectName?.trim() ||
+    sessionMeta?.subject?.trim() ||
+    'Live Replay';
 
-  const chapterDate = params.session.scheduled_at
-    ? new Date(params.session.scheduled_at).toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-      })
-    : 'Recent Class';
+  const chapterDate =
+    params.chapter?.trim() ||
+    (params.session.scheduled_at
+      ? new Date(params.session.scheduled_at).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+        })
+      : 'Recent Class');
 
   await supabaseAdmin.from('recorded_lessons').insert({
     course_id: params.session.course_id,
@@ -355,6 +366,8 @@ livekitRouter.post(
           session,
           recordingUrl: finalRecordingUrl,
           durationSeconds: parsed.data.durationSeconds,
+          subjectName: parsed.data.subjectName,
+          chapter: parsed.data.chapter,
         });
       }
 

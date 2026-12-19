@@ -24,9 +24,11 @@ import {
   User,
 } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export default function SignupScreen() {
   const router = useRouter();
+  const syncAuthSession = useAuthStore((s) => s.syncAuthSession);
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
 
@@ -73,6 +75,9 @@ export default function SignupScreen() {
         setSuccessMsg(
           'Account created! Please check your email inbox to confirm your address before signing in.',
         );
+      } else {
+        await syncAuthSession(data.session);
+        router.replace('/' as never);
       }
     } finally {
       setLoading(false);

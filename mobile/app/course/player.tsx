@@ -43,6 +43,10 @@ import {
   type DownloadedNoteItem,
 } from '@/lib/notesStorage';
 import { supabase } from '@/lib/supabase';
+import {
+  getSavedWatchPosition,
+  saveWatchProgress,
+} from '@/lib/watchProgress';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { Course, RecordedLesson, VideoProvider } from '@/types';
 
@@ -77,6 +81,8 @@ interface WebVodPlayerProps {
   videoUrl: string;
   watermarkText: string;
   stageHeight: number;
+  initialSeekSeconds?: number;
+  onProgress?: (posSeconds: number, durSeconds: number) => void;
   onPlaybackError: (msg: string) => void;
 }
 
@@ -84,11 +90,14 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
   videoUrl,
   watermarkText,
   stageHeight,
+  initialSeekSeconds = 0,
+  onProgress,
   onPlaybackError,
 }) => {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const barRef = useRef<View | null>(null);
+  const didInitialSeekRef = useRef(false);
 
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
@@ -104,6 +113,7 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
     setPlaying(false);
     setCurrentTime(0);
     setDuration(0);
+    didInitialSeekRef.current = false;
     const el = videoElRef.current;
     if (!el || !videoUrl) return;
     el.src = videoUrl;
@@ -233,13 +243,24 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
             const d = e.currentTarget.duration;
             if (typeof d === 'number' && !Number.isNaN(d) && d > 0) {
               setDuration(d);
+              if (
+                !didInitialSeekRef.current &&
+                initialSeekSeconds >= 10 &&
+                initialSeekSeconds < d * 0.92
+              ) {
+                didInitialSeekRef.current = true;
+                e.currentTarget.currentTime = initialSeekSeconds;
+                setCurrentTime(initialSeekSeconds);
+              }
             }
           }}
           onTimeUpdate={(e) => {
-            setCurrentTime(e.currentTarget.currentTime);
+            const cur = e.currentTarget.currentTime;
+            setCurrentTime(cur);
             const d = e.currentTarget.duration;
             if (typeof d === 'number' && !Number.isNaN(d) && d > 0) {
               setDuration(d);
+              onProgress?.(cur, d);
             }
           }}
           onError={() => {
@@ -426,8 +447,15 @@ export default function CoursePlayerScreen() {
     lessonId?: string;
     sessionId?: string;
     courseId?: string;
+    resumeAt?: string;
   }>();
   const profile = useAuthStore((s) => s.profile);
+  const [resumeSeconds, setResumeSeconds] = useState<number>(
+    Math.max(0, Math.floor(Number(params.resumeAt || 0) || 0)),
+  );
+  const [showResumedBanner, setShowResumedBanner] = useState(false);
+  const lastSavedProgressAtRef = useRef<number>(0);
+  const didNativeSeekRef = useRef(false);
 
   const [activeLessonId, setActiveLessonId] = useState<string>(
     params.lessonId ?? '',
@@ -467,21 +495,62 @@ export default function CoursePlayerScreen() {
     p.timeUpdateEventInterval = 0.5;
   });
 
+  const reportProgress = useCallback(
+    (posSeconds: number, durSeconds: number, force = false) => {
+      if (!playback || !params.courseId) return;
+      const now = Date.now();
+      if (!force && now - lastSavedProgressAtRef.current < 5000) return;
+      if (posSeconds < 10 && !force) return;
+      lastSavedProgressAtRef.current = now;
+      void saveWatchProgress(profile?.id, {
+        lessonId: activeLessonId || playback.lessonId || undefined,
+        sessionId: activeSessionId || playback.sessionId || undefined,
+        courseId: params.courseId,
+        courseTitle: course?.title,
+        title: playback.title,
+        subject: playback.subject,
+        positionSeconds: posSeconds,
+        durationSeconds: durSeconds || playback.duration || 0,
+      });
+    },
+    [
+      activeLessonId,
+      activeSessionId,
+      course?.title,
+      params.courseId,
+      playback,
+      profile?.id,
+    ],
+  );
+
   useEffect(() => {
     if (isWeb) return;
     const subPlaying = player.addListener('playingChange', (ev) => {
       setIsPlaying(ev.isPlaying);
+      if (!ev.isPlaying && player.currentTime >= 10) {
+        reportProgress(player.currentTime, player.duration, true);
+      }
     });
     const subTime = player.addListener('timeUpdate', (ev) => {
       setCurrentTime(ev.currentTime);
       if (player.duration > 0) {
         setDuration(player.duration);
+        reportProgress(ev.currentTime, player.duration);
       }
     });
     const subStatus = player.addListener('statusChange', (ev) => {
       setPlayerStatus(ev.status);
       if (ev.status === 'readyToPlay' && player.duration > 0) {
         setDuration(player.duration);
+        if (
+          !didNativeSeekRef.current &&
+          resumeSeconds >= 10 &&
+          resumeSeconds < player.duration * 0.92
+        ) {
+          didNativeSeekRef.current = true;
+          player.currentTime = resumeSeconds;
+          setShowResumedBanner(true);
+        }
       }
       if (ev.error) {
         setErrorMsg(ev.error.message);
@@ -497,7 +566,50 @@ export default function CoursePlayerScreen() {
       subStatus.remove();
       subRate.remove();
     };
-  }, [isWeb, player]);
+  }, [isWeb, player, reportProgress, resumeSeconds]);
+
+  useEffect(() => {
+    let active = true;
+    didNativeSeekRef.current = false;
+    setShowResumedBanner(false);
+    const paramPos = Math.max(0, Math.floor(Number(params.resumeAt || 0) || 0));
+    if (paramPos >= 10) {
+      setResumeSeconds(paramPos);
+      setShowResumedBanner(true);
+      return () => {
+        active = false;
+      };
+    }
+    void getSavedWatchPosition(profile?.id, {
+      lessonId: activeLessonId || undefined,
+      sessionId: activeSessionId || undefined,
+    }).then((saved) => {
+      if (!active || !saved) return;
+      if (!saved.completed && saved.positionSeconds >= 10 && saved.percent < 92) {
+        setResumeSeconds(saved.positionSeconds);
+        setShowResumedBanner(true);
+      } else {
+        setResumeSeconds(0);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeLessonId, activeSessionId, params.resumeAt, profile?.id]);
+
+  // Also track approximate elapsed watch time for Stealth YouTube embeds so students get Resume bar
+  useEffect(() => {
+    if (!isYouTubeMode || !playback || loading) return;
+    let elapsed = resumeSeconds;
+    const estDur = Math.max(60, Number(playback.duration || 1800));
+    const timer = setInterval(() => {
+      elapsed += 10;
+      if (elapsed <= estDur) {
+        reportProgress(elapsed, estDur, true);
+      }
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [isYouTubeMode, loading, playback, reportProgress, resumeSeconds]);
 
   const refreshDownloaded = useCallback(async () => {
     const list = await getDownloadedNotes();
@@ -748,6 +860,20 @@ export default function CoursePlayerScreen() {
       {/* Lecture Navigation & Doubt Bar */}
       <View className="mb-4 flex-row flex-wrap items-center justify-between gap-2 rounded-2xl border border-brand-border bg-white p-3.5 shadow-sm">
         <View className="flex-row items-center gap-2">
+          {showResumedBanner && resumeSeconds >= 10 ? (
+            <Pressable
+              onPress={() => {
+                setShowResumedBanner(false);
+                setResumeSeconds(0);
+                if (!isWeb) player.currentTime = 0;
+              }}
+              className="rounded-xl bg-amber-100 px-3 py-2"
+            >
+              <Text className="text-[11px] font-extrabold text-amber-900">
+                Resumed {formatSeconds(resumeSeconds)} • Start Over
+              </Text>
+            </Pressable>
+          ) : null}
           <Pressable
             disabled={!prevLesson}
             onPress={() => {
@@ -890,6 +1016,8 @@ export default function CoursePlayerScreen() {
       videoUrl={playback.videoUrl}
       watermarkText={watermarkText}
       stageHeight={stageHeight}
+      initialSeekSeconds={resumeSeconds}
+      onProgress={(pos, dur) => reportProgress(pos, dur)}
       onPlaybackError={setErrorMsg}
     />
   ) : (
