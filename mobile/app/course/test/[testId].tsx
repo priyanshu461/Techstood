@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Modal,
   Platform,
   Pressable,
@@ -136,6 +137,7 @@ export default function MockTestExamScreen() {
   );
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const [pauseModalOpen, setPauseModalOpen] = useState(false);
   const [timeTakenSeconds, setTimeTakenSeconds] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
@@ -473,6 +475,25 @@ export default function MockTestExamScreen() {
     }, 1200);
     return () => clearTimeout(handle);
   }, [answers, currentIdx, isPaused, language, markedReview, persistDraftNow, phase, submitting]);
+
+  // Intercept Android hardware back button during active exam to show exact pause prompt
+  useEffect(() => {
+    if (phase !== 'exam') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (paletteOpen) {
+        setPaletteOpen(false);
+        return true;
+      }
+      if (submitModalOpen) {
+        setSubmitModalOpen(false);
+        return true;
+      }
+      setIsPaused(true);
+      setPauseModalOpen(true);
+      return true;
+    });
+    return () => sub.remove();
+  }, [paletteOpen, phase, submitModalOpen]);
 
   const navigateToQuestion = (idx: number) => {
     if (idx < 0 || idx >= examQuestions.length) return;
@@ -2039,7 +2060,7 @@ export default function MockTestExamScreen() {
         <Pressable
           onPress={() => {
             setIsPaused(true);
-            void persistDraftNow();
+            setPauseModalOpen(true);
           }}
           accessibilityLabel="Pause test"
           className="h-9 w-9 items-center justify-center rounded-full border-2 border-slate-300 bg-slate-50"
@@ -2415,6 +2436,48 @@ export default function MockTestExamScreen() {
               </Pressable>
             </View>
             <ScrollView>{palettePanelContent}</ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Exact Testbook-style Pause Confirmation Modal ("Are you sure you want to pause the test?" [Yes] [No]) */}
+      <Modal
+        visible={pauseModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setPauseModalOpen(false);
+          setIsPaused(false);
+        }}
+      >
+        <View className="flex-1 items-center justify-center bg-slate-950/65 px-5">
+          <View className="w-full max-w-sm rounded-2xl border border-brand-border bg-white p-6 shadow-2xl">
+            <Text className="text-center text-base font-extrabold text-brand-ink">
+              Are you sure you want to pause the test?
+            </Text>
+            <View className="mt-5 flex-row gap-3">
+              <Pressable
+                onPress={() => {
+                  void (async () => {
+                    await persistDraftNow();
+                    setPauseModalOpen(false);
+                    router.back();
+                  })();
+                }}
+                className="flex-1 items-center rounded-lg bg-[#4A89F3] py-3"
+              >
+                <Text className="text-sm font-extrabold text-white">Yes</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setPauseModalOpen(false);
+                  setIsPaused(false);
+                }}
+                className="flex-1 items-center rounded-lg bg-slate-400 py-3"
+              >
+                <Text className="text-sm font-extrabold text-white">No</Text>
+              </Pressable>
+            </View>
           </View>
         </View>
       </Modal>

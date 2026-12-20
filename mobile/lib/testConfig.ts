@@ -43,6 +43,8 @@ interface EmbeddedTestMeta {
   category?: TestCategory;
   subjects?: string[];
   isFeatured?: boolean;
+  isCertificationTest?: boolean;
+  passingPercent?: number;
 }
 
 const normalizeCategory = (raw?: string | null): TestCategory => {
@@ -79,6 +81,8 @@ export const extractTestMetadata = (test: {
   category: TestCategory;
   subjects: string[];
   isFeatured: boolean;
+  isCertificationTest: boolean;
+  passingPercent: number;
 } => {
   const rawDesc = test.description ?? '';
   const cleanDescription = rawDesc.replace(TEST_META_RE, ' ').trim();
@@ -117,11 +121,21 @@ export const extractTestMetadata = (test: {
       ? test.is_featured
       : Boolean(embedded.isFeatured);
 
+  const isCertificationTest = Boolean(embedded.isCertificationTest);
+  const passingPercent =
+    typeof embedded.passingPercent === 'number' &&
+    embedded.passingPercent >= 1 &&
+    embedded.passingPercent <= 100
+      ? Math.round(embedded.passingPercent)
+      : 60;
+
   return {
     cleanDescription,
     category,
     subjects,
     isFeatured,
+    isCertificationTest,
+    passingPercent,
   };
 };
 
@@ -130,6 +144,8 @@ export const encodeTestDescriptionWithMeta = (params: {
   category: TestCategory;
   subjects: string[];
   isFeatured: boolean;
+  isCertificationTest?: boolean;
+  passingPercent?: number;
 }): string => {
   const clean = (params.cleanDescription || '').replace(TEST_META_RE, ' ').trim();
   const subjects = Array.from(
@@ -139,6 +155,15 @@ export const encodeTestDescriptionWithMeta = (params: {
     category: params.category,
     subjects,
     isFeatured: params.isFeatured,
+    ...(params.isCertificationTest
+      ? {
+          isCertificationTest: true,
+          passingPercent: Math.max(
+            1,
+            Math.min(100, Math.round(params.passingPercent ?? 60)),
+          ),
+        }
+      : {}),
   };
   const tag = `[TEST_META]${JSON.stringify(meta)}[/TEST_META]`;
   return clean ? `${clean}\n${tag}` : tag;

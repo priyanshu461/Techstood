@@ -60,6 +60,7 @@ import {
   getTestCategoryMeta,
   type TestCategory,
 } from '@/lib/testConfig';
+import { downloadOrShareInvoice } from '@/lib/invoiceGenerator';
 import { readAllTestDrafts, type MockTestDraft } from '@/lib/testDrafts';
 import {
   downloadLessonPdf,
@@ -1336,6 +1337,31 @@ export default function CourseDetailScreen() {
                   </View>
                 ) : null}
 
+                {/* Official Dynamic Course Certificate Card */}
+                {isEnrolled ? (
+                  <Pressable
+                    onPress={() => router.push(`/certificate/${course.id}`)}
+                    className="flex-row items-center justify-between rounded-3xl border border-amber-200 bg-amber-50/70 p-4 shadow-sm"
+                  >
+                    <View className="flex-1 pr-3">
+                      <Text className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                        Official Verified Credential
+                      </Text>
+                      <Text className="mt-0.5 text-sm font-extrabold text-brand-ink">
+                        Course Certificate
+                      </Text>
+                      <Text className="mt-0.5 text-[11px] text-amber-900/80">
+                        Pass the Certification Test to unlock & download your premium certificate.
+                      </Text>
+                    </View>
+                    <View className="rounded-xl bg-amber-600 px-3.5 py-2">
+                      <Text className="text-[11px] font-extrabold text-white">
+                        View →
+                      </Text>
+                    </View>
+                  </Pressable>
+                ) : null}
+
                 {/* Interactive Admin-Defined Subjects Hub */}
                 <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
                   <View className="flex-row items-center justify-between">
@@ -1518,23 +1544,51 @@ export default function CourseDetailScreen() {
                       <View className="mt-5 flex-row gap-2">
                         <Pressable
                           onPress={() => {
-                            if (
-                              Platform.OS === 'web' &&
-                              typeof window !== 'undefined' &&
-                              window.print
-                            ) {
-                              window.print();
-                            } else {
+                            if (!enrollmentDetails) return;
+                            const invNo = `TS-${enrollmentDetails.id.slice(0, 8).toUpperCase()}`;
+                            const purchaseDate = new Date(
+                              enrollmentDetails.enrolledAt,
+                            ).toLocaleDateString('en-IN', {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            });
+                            void downloadOrShareInvoice({
+                              invoiceNumber: invNo,
+                              studentName: profile?.full_name || 'Student',
+                              studentEmail: profile?.email,
+                              courseTitle: course.title,
+                              amountPaid: enrollmentDetails.paidAmount,
+                              validityLabel: formatValidityLabel(
+                                extractValidityFromCourse(course).validityDays,
+                              ),
+                              purchasedDate: purchaseDate,
+                              expiresDate: validityInfo?.expiresAt
+                                ? new Date(
+                                    validityInfo.expiresAt,
+                                  ).toLocaleDateString('en-IN', {
+                                    day: 'numeric',
+                                    month: 'short',
+                                    year: 'numeric',
+                                  })
+                                : null,
+                              paymentStatus:
+                                enrollmentDetails.paidAmount === 0
+                                  ? 'FREE'
+                                  : 'PAID',
+                            }).catch((err) =>
                               Alert.alert(
-                                'Invoice Ready',
-                                `Receipt #TS-${enrollmentDetails?.id.slice(0, 8).toUpperCase() || '0000'} verified for ${course.title}. Take a screenshot or open TechStood Web/Desktop to print PDF.`,
-                              );
-                            }
+                                'Export Failed',
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Could not download invoice.',
+                              ),
+                            );
                           }}
                           className="flex-1 items-center rounded-xl bg-brand-crimson py-3"
                         >
                           <Text className="text-xs font-extrabold text-white">
-                            {Platform.OS === 'web' ? 'Print / Save PDF' : 'Save Receipt Info'}
+                            Download / Print Receipt
                           </Text>
                         </Pressable>
                         <Pressable
@@ -2017,6 +2071,13 @@ export default function CourseDetailScreen() {
                             <View className="rounded-full bg-brand-saffron px-2 py-0.5">
                               <Text className="text-[9px] font-extrabold uppercase text-brand-ink">
                                 ★ POPULAR
+                              </Text>
+                            </View>
+                          ) : null}
+                          {tMeta.isCertificationTest ? (
+                            <View className="rounded-full bg-amber-100 px-2 py-0.5">
+                              <Text className="text-[9px] font-extrabold uppercase text-amber-800">
+                                CERTIFICATION • {tMeta.passingPercent}%+
                               </Text>
                             </View>
                           ) : null}

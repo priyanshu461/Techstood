@@ -41,6 +41,11 @@ import {
   removeDownloadedNote,
   type DownloadedNoteItem,
 } from '@/lib/notesStorage';
+import {
+  getDownloadedVideos,
+  removeDownloadedVideo,
+  type DownloadedVideoItem,
+} from '@/lib/videoDownloads';
 import { awardRewardPoints } from '@/lib/rewardsClient';
 import { supabase } from '@/lib/supabase';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -71,6 +76,12 @@ export default function NotesScreen() {
   const router = useRouter();
   const profile = useAuthStore((s) => s.profile);
   const [downloaded, setDownloaded] = useState<DownloadedNoteItem[]>([]);
+  const [downloadedVideos, setDownloadedVideos] = useState<
+    DownloadedVideoItem[]
+  >([]);
+  const [activeTab, setActiveTab] = useState<'pdfs' | 'videos' | 'snaps'>(
+    'pdfs',
+  );
   const [availableNotes, setAvailableNotes] = useState<AvailableNoteRow[]>([]);
   const [snaps, setSnaps] = useState<InAppSnapItem[]>([]);
   const [previewSnap, setPreviewSnap] = useState<InAppSnapItem | null>(null);
@@ -81,8 +92,9 @@ export default function NotesScreen() {
 
   const loadNotes = useCallback(async () => {
     try {
-      const [localList, remoteRes, localSnaps] = await Promise.all([
+      const [localList, localVideos, remoteRes, localSnaps] = await Promise.all([
         getDownloadedNotes(),
+        getDownloadedVideos(),
         supabase
           .from('recorded_lessons')
           .select('id, course_id, title, pdf_notes_url, allow_print, course:courses(title)')
@@ -92,6 +104,7 @@ export default function NotesScreen() {
       ]);
 
       setDownloaded(localList);
+      setDownloadedVideos(localVideos);
       setSnaps(localSnaps);
       let rows = (remoteRes.data as unknown as AvailableNoteRow[]) ?? [];
       if (remoteRes.error?.message?.includes('allow_print')) {
@@ -203,19 +216,51 @@ export default function NotesScreen() {
 
   return (
     <ResponsiveShell
-      title="Downloads & PDF Notes"
-      subtitle="Offline study material from your enrolled batches"
+      title="Downloads & Library"
+      subtitle="Offline PDFs, saved class videos & protected in-app snaps"
     >
       <View className="border-b border-brand-border bg-white px-4 py-3">
         <View className="flex-row items-center rounded-2xl border border-brand-border bg-slate-50 px-3.5">
           <Search color="#64748B" size={16} />
           <TextInput
             className="ml-2 flex-1 py-2.5 text-sm font-medium text-brand-ink"
-            placeholder="Search downloaded or batch PDFs..."
+            placeholder="Search PDFs, offline videos, or snaps..."
             placeholderTextColor="#94A3B8"
             value={searchQuery}
             onChangeText={setSearchQuery}
           />
+        </View>
+
+        <View className="mt-3 flex-row gap-2">
+          {(
+            [
+              { id: 'pdfs', label: `PDF Notes (${downloaded.length})` },
+              { id: 'videos', label: `Videos (${downloadedVideos.length})` },
+              { id: 'snaps', label: `Video Snaps (${snaps.length})` },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                onPress={() => setActiveTab(tab.id)}
+                className={`flex-1 items-center rounded-xl border py-2 ${
+                  active
+                    ? 'border-brand-crimson bg-brand-crimson'
+                    : 'border-brand-border bg-slate-50'
+                }`}
+              >
+                <Text
+                  numberOfLines={1}
+                  className={`text-[11px] font-extrabold ${
+                    active ? 'text-white' : 'text-brand-ink'
+                  }`}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
       </View>
 
@@ -239,14 +284,104 @@ export default function NotesScreen() {
           </View>
         ) : (
           <>
-            {/* In-App Saved Video Snaps & Bookmarks (Never Exported to OS Gallery) */}
-            {snaps.length > 0 ? (
+            {/* Tab 2: Offline Saved Videos (Sandboxed In-App Only) */}
+            {activeTab === 'videos' ? (
+              <View className="mb-6">
+                <View className="mb-2.5 flex-row items-center justify-between">
+                  <Text className="text-sm font-extrabold uppercase tracking-wider text-brand-ink">
+                    Offline Videos ({downloadedVideos.length})
+                  </Text>
+                  <View className="flex-row items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5">
+                    <Lock color="#059669" size={10} />
+                    <Text className="text-[9px] font-bold text-emerald-700">
+                      Protected In-App Only
+                    </Text>
+                  </View>
+                </View>
+
+                {downloadedVideos.length === 0 ? (
+                  <View className="items-center rounded-2xl border border-brand-border bg-white p-8">
+                    <Play color="#94A3B8" size={32} />
+                    <Text className="mt-2.5 text-sm font-extrabold text-brand-ink">
+                      No Offline Videos Yet
+                    </Text>
+                    <Text className="mt-1 text-center text-xs text-brand-muted">
+                      Open any recorded class in the TechStood Android app and tap
+                      Offline to save it privately inside the app.
+                    </Text>
+                  </View>
+                ) : (
+                  downloadedVideos
+                    .filter((v) => {
+                      const q = searchQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        v.lessonTitle.toLowerCase().includes(q) ||
+                        v.courseTitle.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((vid) => (
+                      <View
+                        key={vid.lessonId}
+                        className="mb-3 rounded-2xl border border-brand-border bg-white p-4 shadow-sm"
+                      >
+                        <Text className="text-[10px] font-extrabold uppercase text-brand-success">
+                          OFFLINE READY • {formatBytes(vid.sizeBytes)}
+                        </Text>
+                        <Text className="mt-1 text-sm font-extrabold text-brand-ink">
+                          {vid.lessonTitle}
+                        </Text>
+                        <Text className="mt-0.5 text-xs text-brand-muted">
+                          {vid.courseTitle}
+                        </Text>
+                        <View className="mt-3 flex-row gap-2">
+                          <Pressable
+                            onPress={() =>
+                              router.push({
+                                pathname: '/course/player',
+                                params: {
+                                  courseId: vid.courseId,
+                                  lessonId: vid.lessonId,
+                                },
+                              })
+                            }
+                            className="flex-1 flex-row items-center justify-center gap-1.5 rounded-xl bg-brand-crimson py-2.5"
+                          >
+                            <Play color="#FFFFFF" size={13} fill="#FFFFFF" />
+                            <Text className="text-xs font-extrabold text-white">
+                              Play Offline
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              void removeDownloadedVideo(vid.lessonId).then(
+                                () =>
+                                  setDownloadedVideos((prev) =>
+                                    prev.filter(
+                                      (x) => x.lessonId !== vid.lessonId,
+                                    ),
+                                  ),
+                              );
+                            }}
+                            className="items-center justify-center rounded-xl bg-red-50 px-3.5 py-2.5"
+                          >
+                            <Trash2 color="#D9232D" size={15} />
+                          </Pressable>
+                        </View>
+                      </View>
+                    ))
+                )}
+              </View>
+            ) : null}
+
+            {/* Tab 3: Protected In-App Video Snaps (Real Screenshots) */}
+            {activeTab === 'snaps' ? (
               <View className="mb-6">
                 <View className="mb-2.5 flex-row items-center justify-between">
                   <View className="flex-row items-center gap-1.5">
                     <Camera color="#D9232D" size={15} />
                     <Text className="text-sm font-extrabold uppercase tracking-wider text-brand-ink">
-                      In-App Video Snaps ({snaps.length})
+                      Video Snaps ({snaps.length})
                     </Text>
                   </View>
                   <View className="flex-row items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5">
@@ -257,51 +392,73 @@ export default function NotesScreen() {
                   </View>
                 </View>
 
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 10 }}
-                >
-                  {snaps.map((snap) => (
-                    <Pressable
-                      key={snap.id}
-                      onPress={() => setPreviewSnap(snap)}
-                      className="w-56 overflow-hidden rounded-2xl border border-brand-border bg-white shadow-sm"
-                    >
-                      {snap.imageDataUrl ? (
-                        <Image
-                          source={{ uri: snap.imageDataUrl }}
-                          style={{ width: '100%', height: 104 }}
-                          resizeMode="cover"
-                        />
-                      ) : (
-                        <View className="h-[104px] items-center justify-center bg-brand-ink">
-                          <Camera color="#FBBF24" size={24} />
-                          <Text className="mt-1 text-xs font-extrabold text-white">
-                            {formatSnapTs(snap.timestampSeconds)}
-                          </Text>
-                        </View>
-                      )}
-                      <View className="p-2.5">
-                        <Text
-                          numberOfLines={1}
-                          className="text-xs font-extrabold text-brand-ink"
+                {snaps.length === 0 ? (
+                  <View className="items-center rounded-2xl border border-brand-border bg-white p-8">
+                    <Camera color="#94A3B8" size={32} />
+                    <Text className="mt-2.5 text-sm font-extrabold text-brand-ink">
+                      No Video Screenshots Yet
+                    </Text>
+                    <Text className="mt-1 text-center text-xs text-brand-muted">
+                      Tap the camera icon inside any video lecture to save a
+                      protected screenshot here.
+                    </Text>
+                  </View>
+                ) : (
+                  <View className="flex-row flex-wrap gap-3">
+                    {snaps
+                      .filter((s) => {
+                        const q = searchQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          s.title.toLowerCase().includes(q) ||
+                          s.courseTitle.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((snap) => (
+                        <Pressable
+                          key={snap.id}
+                          onPress={() => setPreviewSnap(snap)}
+                          className="w-[48%] overflow-hidden rounded-2xl border border-brand-border bg-white shadow-sm"
                         >
-                          {snap.title}
-                        </Text>
-                        <Text
-                          numberOfLines={1}
-                          className="mt-0.5 text-[10px] font-semibold text-brand-muted"
-                        >
-                          {snap.courseTitle} • {formatSnapTs(snap.timestampSeconds)}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  ))}
-                </ScrollView>
+                          {snap.imageDataUrl ? (
+                            <Image
+                              source={{ uri: snap.imageDataUrl }}
+                              style={{ width: '100%', height: 112 }}
+                              resizeMode="cover"
+                            />
+                          ) : (
+                            <View className="h-[112px] items-center justify-center bg-slate-900 px-2">
+                              <Camera color="#FBBF24" size={22} />
+                              <Text className="mt-1 text-center text-[10px] font-bold text-slate-200">
+                                Saved at {formatSnapTs(snap.timestampSeconds)}
+                              </Text>
+                            </View>
+                          )}
+                          <View className="p-2.5">
+                            <Text
+                              numberOfLines={1}
+                              className="text-xs font-extrabold text-brand-ink"
+                            >
+                              {snap.title}
+                            </Text>
+                            <Text
+                              numberOfLines={1}
+                              className="mt-0.5 text-[10px] font-semibold text-brand-muted"
+                            >
+                              {snap.courseTitle} •{' '}
+                              {formatSnapTs(snap.timestampSeconds)}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      ))}
+                  </View>
+                )}
               </View>
             ) : null}
 
+            {/* Tab 1: PDF Notes (Offline + Available) */}
+            {activeTab === 'pdfs' ? (
+            <>
             {/* Offline Downloaded Section */}
             <View className="mb-2.5 flex-row items-center justify-between">
               <Text className="text-sm font-extrabold uppercase tracking-wider text-brand-ink">
@@ -427,6 +584,8 @@ export default function NotesScreen() {
                   </View>
                 ))}
               </>
+            ) : null}
+            </>
             ) : null}
           </>
         )}

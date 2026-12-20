@@ -254,6 +254,49 @@ export default function MockTestsTabScreen() {
         }
       >
         <View className="mx-auto w-full max-w-5xl">
+          {/* Suggested Next Test / Resume In-Progress Test Banner */}
+          {(() => {
+            const activeDraft = Object.values(draftsByTest)
+              .filter((d) => d && d.remainingSeconds > 0)
+              .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))[0];
+            if (!activeDraft) return null;
+            const draftTest = tests.find((t) => t.id === activeDraft.testId);
+            return (
+              <View className="mb-4">
+                <View className="mb-2 flex-row items-center gap-2">
+                  <View className="h-4 w-1 rounded-full bg-brand-indigo" />
+                  <Text className="text-xs font-extrabold uppercase tracking-wider text-brand-ink">
+                    Suggested Next Test
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() =>
+                    router.push(
+                      `/course/test/${activeDraft.testId}?mode=resume` as Href,
+                    )
+                  }
+                  className="flex-row items-center justify-between rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 shadow-sm"
+                >
+                  <View className="flex-1 pr-3">
+                    <Text
+                      numberOfLines={2}
+                      className="text-sm font-extrabold text-brand-ink"
+                    >
+                      {activeDraft.title || draftTest?.title || 'Paused Mock Test'}
+                    </Text>
+                    <Text className="mt-1 text-xs font-semibold text-slate-600">
+                      Q {(activeDraft.currentIdx ?? 0) + 1} •{' '}
+                      {formatDraftLeft(activeDraft.remainingSeconds)} left
+                    </Text>
+                  </View>
+                  <Text className="text-xs font-extrabold text-brand-indigo">
+                    Resume Test
+                  </Text>
+                </Pressable>
+              </View>
+            );
+          })()}
+
           {loading ? (
             <View className="items-center py-12">
               <ActivityIndicator size="large" color="#D9232D" />
@@ -319,6 +362,13 @@ export default function MockTestsTabScreen() {
                           <View className="rounded-full bg-brand-saffron px-2 py-0.5">
                             <Text className="text-[9px] font-extrabold uppercase text-brand-ink">
                               ★ POPULAR
+                            </Text>
+                          </View>
+                        ) : null}
+                        {meta.isCertificationTest ? (
+                          <View className="rounded-full bg-amber-100 px-2 py-0.5">
+                            <Text className="text-[9px] font-extrabold uppercase text-amber-800">
+                              CERTIFICATION • {meta.passingPercent}%+
                             </Text>
                           </View>
                         ) : null}

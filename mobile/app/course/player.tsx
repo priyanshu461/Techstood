@@ -40,6 +40,10 @@ import { api } from '@/lib/api';
 import { getDesktopBridge } from '@/lib/desktopBridge';
 import { saveInAppSnap } from '@/lib/inAppSnaps';
 import {
+  downloadLessonVideoOffline,
+  getOfflineVideoUriForLesson,
+} from '@/lib/videoDownloads';
+import {
   downloadLessonPdf,
   getDownloadedNotes,
   openOrSharePdf,
@@ -250,6 +254,7 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
       >
         <video
           ref={videoElRef}
+          crossOrigin="anonymous"
           playsInline
           preload="auto"
           disablePictureInPicture
@@ -530,10 +535,65 @@ export default function CoursePlayerScreen() {
   );
   const [lessons, setLessons] = useState<RecordedLesson[]>([]);
   const [playback, setPlayback] = useState<PlaybackResponse | null>(null);
+  const [videoSaving, setVideoSaving] = useState(false);
+  const [videoSavedOffline, setVideoSavedOffline] = useState(false);
+
+  useEffect(() => {
+    const lid = activeLessonId || playback?.lessonId;
+    if (!lid || Platform.OS === 'web') {
+      setVideoSavedOffline(false);
+      return;
+    }
+    void getOfflineVideoUriForLesson(lid).then((uri) =>
+      setVideoSavedOffline(Boolean(uri)),
+    );
+  }, [activeLessonId, playback?.lessonId]);
+
+  const handleDownloadVideoOffline = useCallback(async () => {
+    if (!playback || !params.courseId || !playback.videoUrl) return;
+    if (Platform.OS === 'web') {
+      Alert.alert(
+        'Android App Feature',
+        'Private encrypted offline video downloads are available inside the TechStood Android app.',
+      );
+      return;
+    }
+    if (playback.videoProvider === 'youtube' || playback.youtubeVideoId) {
+      Alert.alert(
+        'Protected Stream',
+        'This class is streamed via YouTube and cannot be saved offline directly.',
+      );
+      return;
+    }
+    setVideoSaving(true);
+    try {
+      await downloadLessonVideoOffline({
+        lessonId: activeLessonId || playback.lessonId || playback.sessionId || `vid_${Date.now()}`,
+        courseId: params.courseId,
+        courseTitle: course?.title ?? 'TechStood Batch',
+        lessonTitle: playback.title,
+        videoUrl: playback.videoUrl,
+      });
+      setVideoSavedOffline(true);
+      setSnapToast('Video saved privately inside Downloads');
+      setTimeout(() => setSnapToast(null), 2800);
+    } catch (err) {
+      Alert.alert(
+        'Download Failed',
+        err instanceof Error ? err.message : 'Unable to save video offline.',
+      );
+    } finally {
+      setVideoSaving(false);
+    }
+  }, [activeLessonId, course?.title, params.courseId, playback]);
 
   const handleSaveInAppSnap = useCallback(
     async (imageDataUrl: string | undefined, timestampSeconds: number) => {
       if (!playback || !params.courseId) return;
+      let resolvedImage = imageDataUrl;
+      if (!resolvedImage && playback.youtubeVideoId) {
+        resolvedImage = `https://img.youtube.com/vi/${playback.youtubeVideoId}/hqdefault.jpg`;
+      }
       await saveInAppSnap(profile?.id, {
         courseId: params.courseId,
         courseTitle: course?.title ?? 'TechStood Batch',
@@ -541,11 +601,11 @@ export default function CoursePlayerScreen() {
         sessionId: activeSessionId || playback.sessionId || undefined,
         title: playback.title,
         timestampSeconds,
-        imageDataUrl,
+        imageDataUrl: resolvedImage,
       });
       setSnapToast(
-        imageDataUrl
-          ? `Snap saved inside Downloads (${formatSeconds(timestampSeconds)})`
+        resolvedImage
+          ? `Screenshot saved inside Downloads (${formatSeconds(timestampSeconds)})`
           : `Timestamp snap saved inside Downloads (${formatSeconds(timestampSeconds)})`,
       );
       setTimeout(() => setSnapToast(null), 2800);
@@ -1235,11 +1295,50 @@ export default function CoursePlayerScreen() {
           </View>
 
           <View className="flex-row items-center gap-2">
+            {Platform.OS !== 'web' ? (
+              <Pressable
+                disabled={videoSaving || videoSavedOffline}
+                onPress={() => void handleDownloadVideoOffline()}
+                accessibilityLabel="Save video offline in-app"
+                className={`flex-row items-center gap-1 rounded-lg px-2 py-1.5 ${
+                  videoSavedOffline ? 'bg-emerald-900/70' : 'bg-slate-800'
+                }`}
+              >
+                <Download
+                  color={videoSavedOffline ? '#34D399' : '#FFFFFF'}
+                  size={13}
+                />
+                <Text className="text-[10px] font-extrabold text-white">
+                  {videoSaving
+                    ? 'Saving...'
+                    : videoSavedOffline
+                      ? 'Saved'
+                      : 'Offline'}
+                </Text>
+              </Pressable>
+            ) : null}
             <Pressable
-              onPress={() =>
-                void handleSaveInAppSnap(undefined, Math.floor(currentTime))
-              }
-              accessibilityLabel="Save in-app video snapshot bookmark"
+              onPress={() => {
+                void (async () => {
+                  const ts = Math.floor(currentTime);
+                  let frameUri: string | undefined;
+                  try {
+                    const anyPlayer = player as unknown as {
+                      generateThumbnailsAsync?: (
+                        times: number[],
+                      ) => Promise<Array<{ uri?: string }>>;
+                    };
+                    if (typeof anyPlayer.generateThumbnailsAsync === 'function') {
+                      const thumbs = await anyPlayer.generateThumbnailsAsync([ts]);
+                      frameUri = thumbs?.[0]?.uri;
+                    }
+                  } catch {
+                    frameUri = undefined;
+                  }
+                  await handleSaveInAppSnap(frameUri, ts);
+                })();
+              }}
+              accessibilityLabel="Save in-app video snapshot"
               className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
             >
               <Camera color="#FBBF24" size={15} />

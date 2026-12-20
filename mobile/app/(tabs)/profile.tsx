@@ -417,6 +417,18 @@ export default function ProfileScreen() {
                 bg: 'bg-sky-50',
                 color: '#0284C7',
               },
+              ...(profile?.role === 'admin'
+                ? [
+                    {
+                      title: 'Certificate Designer',
+                      subtitle: 'Manage themes, content & authorized signatures',
+                      href: '/admin/certificate-design',
+                      icon: Award,
+                      bg: 'bg-amber-50',
+                      color: '#B45309',
+                    },
+                  ]
+                : []),
               {
                 title: 'Privacy Policy & Terms',
                 subtitle: 'Platform rules & data protection commitment',

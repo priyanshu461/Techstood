@@ -134,6 +134,8 @@ export default function TeacherStudioScreen() {
   const [testSubjects, setTestSubjects] = useState<string[]>([]);
   const [newTestSubjectInput, setNewTestSubjectInput] = useState('');
   const [testFeatured, setTestFeatured] = useState(false);
+  const [testIsCertification, setTestIsCertification] = useState(false);
+  const [testPassingPct, setTestPassingPct] = useState('60');
   const [testDuration, setTestDuration] = useState('30');
   const [testPosMarks, setTestPosMarks] = useState('4');
   const [testNegMarks, setTestNegMarks] = useState('1');
@@ -749,6 +751,11 @@ export default function TeacherStudioScreen() {
       category: testCategory,
       subjects: cleanSubjects,
       isFeatured: testFeatured,
+      isCertificationTest: testIsCertification,
+      passingPercent: Math.max(
+        1,
+        Math.min(100, Math.round(Number(testPassingPct) || 60)),
+      ),
     });
 
     setSavingTest(true);
@@ -1832,6 +1839,38 @@ export default function TeacherStudioScreen() {
                   onValueChange={setTestFeatured}
                   trackColor={{ false: '#CBD5E1', true: '#D9232D' }}
                 />
+              </View>
+
+              {/* Official Certification Test Toggle (Teacher & Admin Managed) */}
+              <View className="mt-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5">
+                <View className="flex-row items-center justify-between">
+                  <View className="flex-1 pr-2">
+                    <Text className="text-xs font-extrabold text-amber-900">
+                      Certification Test (Unlocks Course Certificate)
+                    </Text>
+                    <Text className="text-[10px] text-amber-800">
+                      Students who pass this exam unlock a downloadable certificate
+                    </Text>
+                  </View>
+                  <Switch
+                    value={testIsCertification}
+                    onValueChange={setTestIsCertification}
+                    trackColor={{ false: '#CBD5E1', true: '#D97706' }}
+                  />
+                </View>
+                {testIsCertification ? (
+                  <View className="mt-2 flex-row items-center gap-2">
+                    <Text className="text-[11px] font-bold text-amber-900">
+                      Passing Score (%):
+                    </Text>
+                    <TextInput
+                      value={testPassingPct}
+                      onChangeText={setTestPassingPct}
+                      keyboardType="number-pad"
+                      className="w-20 rounded-xl border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-extrabold text-brand-ink"
+                    />
+                  </View>
+                ) : null}
               </View>
 
               <Text className="mb-1.5 mt-3 text-[10px] font-bold uppercase text-brand-muted">
