@@ -67,6 +67,7 @@ import {
   type DownloadedNoteItem,
 } from '@/lib/notesStorage';
 import {
+  awardRewardPoints,
   computeRewardPreviewDiscount,
   fetchRewardsSummary,
 } from '@/lib/rewardsClient';
@@ -464,6 +465,7 @@ export default function CourseDetailScreen() {
     if (!course) return;
     const existing = downloadedNotes[lessonId];
     if (existing) {
+      void awardRewardPoints('pdf_read', lessonId, `Read PDF: ${lessonTitle}`);
       await openOrSharePdf(existing.localUri, lessonTitle);
       return;
     }
@@ -487,6 +489,7 @@ export default function CourseDetailScreen() {
       });
 
       setDownloadedNotes((prev) => ({ ...prev, [saved.lessonId]: saved }));
+      void awardRewardPoints('pdf_read', lessonId, `Read PDF: ${lessonTitle}`);
       Alert.alert('PDF Downloaded', 'Saved for offline reading.', [
         { text: 'OK' },
         {
@@ -2040,14 +2043,43 @@ export default function CourseDetailScreen() {
                           </Text>
                         ) : null}
 
-                        <Pressable
-                          onPress={() => router.push(`/course/test/${t.id}`)}
-                          className="mt-3 items-center rounded-xl bg-brand-indigo py-2.5"
-                        >
-                          <Text className="text-xs font-extrabold uppercase text-white">
-                            {attempt ? 'View Scorecard / Retake' : 'Attempt Now →'}
-                          </Text>
-                        </Pressable>
+                        {attempt ? (
+                          <View className="mt-3 flex-row gap-2">
+                            <Pressable
+                              onPress={() =>
+                                router.push(
+                                  `/course/test/${t.id}?mode=reattempt`,
+                                )
+                              }
+                              className="flex-1 items-center rounded-xl bg-brand-crimson py-2.5"
+                            >
+                              <Text className="text-xs font-extrabold uppercase text-white">
+                                Reattempt
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() =>
+                                router.push(
+                                  `/course/test/${t.id}?mode=analysis`,
+                                )
+                              }
+                              className="flex-1 items-center rounded-xl border border-brand-indigo bg-indigo-50 py-2.5"
+                            >
+                              <Text className="text-xs font-extrabold uppercase text-brand-indigo">
+                                Analysis
+                              </Text>
+                            </Pressable>
+                          </View>
+                        ) : (
+                          <Pressable
+                            onPress={() => router.push(`/course/test/${t.id}`)}
+                            className="mt-3 items-center rounded-xl bg-brand-indigo py-2.5"
+                          >
+                            <Text className="text-xs font-extrabold uppercase text-white">
+                              Attempt Now →
+                            </Text>
+                          </Pressable>
+                        )}
                       </View>
                     );
                   })

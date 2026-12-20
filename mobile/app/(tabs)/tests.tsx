@@ -335,7 +335,7 @@ export default function MockTestsTabScreen() {
                       </View>
                     ) : null}
 
-                    <View className="mt-3 flex-row items-center justify-between border-t border-slate-100 pt-3">
+                    <View className="mt-3 flex-row flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                       <View className="flex-row items-center gap-3">
                         <View className="flex-row items-center gap-1">
                           <Clock color="#64748B" size={12} />
@@ -351,16 +351,41 @@ export default function MockTestsTabScreen() {
                         </View>
                       </View>
 
-                      <View className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3.5 py-2">
-                        <Play color="#FFFFFF" size={11} fill="#FFFFFF" />
-                        <Text className="text-[11px] font-extrabold text-white">
-                          {attempt
-                            ? 'Scorecard / Retake'
-                            : canAttempt
-                              ? 'Attempt Now'
-                              : 'Unlock Batch'}
-                        </Text>
-                      </View>
+                      {attempt && canAttempt ? (
+                        <View className="flex-row items-center gap-1.5">
+                          <Pressable
+                            onPress={() =>
+                              router.push(
+                                `/course/test/${t.id}?mode=reattempt` as Href,
+                              )
+                            }
+                            className="rounded-xl bg-brand-crimson px-3 py-2"
+                          >
+                            <Text className="text-[11px] font-extrabold text-white">
+                              Reattempt
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              router.push(
+                                `/course/test/${t.id}?mode=analysis` as Href,
+                              )
+                            }
+                            className="rounded-xl border border-brand-indigo bg-indigo-50 px-3 py-2"
+                          >
+                            <Text className="text-[11px] font-extrabold text-brand-indigo">
+                              Analysis
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : (
+                        <View className="flex-row items-center gap-1 rounded-xl bg-brand-crimson px-3.5 py-2">
+                          <Play color="#FFFFFF" size={11} fill="#FFFFFF" />
+                          <Text className="text-[11px] font-extrabold text-white">
+                            {canAttempt ? 'Attempt Now' : 'Unlock Batch'}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                   </Pressable>
                 );

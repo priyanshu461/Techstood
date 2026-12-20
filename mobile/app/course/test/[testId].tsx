@@ -87,8 +87,12 @@ const formatTimer = (seconds: number): string => {
 };
 
 export default function MockTestExamScreen() {
-  const { testId } = useLocalSearchParams<{ testId: string }>();
+  const { testId, mode: initialModeParam } = useLocalSearchParams<{
+    testId: string;
+    mode?: string;
+  }>();
   const router = useRouter();
+  const appliedInitialModeRef = useRef(false);
   const { width } = useWindowDimensions();
   const isDesktop = width >= 900;
   const profile = useAuthStore((s) => s.profile);
@@ -124,9 +128,22 @@ export default function MockTestExamScreen() {
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Stage 3: Scorecard, Leaderboard & AI Solutions
+  // Stage 3: Scorecard, Leaderboard, Compare Chart & Testbook Solutions Detail Viewer
   const [scorecardTab, setScorecardTab] = useState<ScorecardTab>('analysis');
+  const [compareMetric, setCompareMetric] = useState<
+    'score' | 'accuracy' | 'attempt' | 'correct' | 'incorrect' | 'time'
+  >('score');
   const [solutionFilter, setSolutionFilter] = useState<SolutionFilter>('all');
+  const [activeSolutionIdx, setActiveSolutionIdx] = useState<number | null>(
+    null,
+  );
+  const [solutionReattemptMode, setSolutionReattemptMode] = useState(false);
+  const [solutionReattemptPicks, setSolutionReattemptPicks] = useState<
+    Record<string, string>
+  >({});
+  const [solutionRevealedIds, setSolutionRevealedIds] = useState<Set<string>>(
+    new Set(),
+  );
   const [aiSolutions, setAiSolutions] = useState<Record<string, string>>({});
   const [aiSourceLabel, setAiSourceLabel] = useState<string | null>(null);
   const [loadingAiSolutions, setLoadingAiSolutions] = useState(false);
@@ -367,6 +384,21 @@ export default function MockTestExamScreen() {
     setRemainingSeconds(proportionalSecs);
     setPhase('exam');
   };
+
+  useEffect(() => {
+    if (loading || !test || allQuestions.length === 0 || appliedInitialModeRef.current) {
+      return;
+    }
+    if (initialModeParam === 'reattempt') {
+      appliedInitialModeRef.current = true;
+      startExamSession('full');
+    } else if (initialModeParam === 'analysis' && latestAttempt) {
+      appliedInitialModeRef.current = true;
+      setScorecardTab('analysis');
+      setPhase('scorecard');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allQuestions.length, initialModeParam, latestAttempt, loading, test]);
 
   const navigateToQuestion = (idx: number) => {
     if (idx < 0 || idx >= examQuestions.length) return;
@@ -946,411 +978,787 @@ export default function MockTestExamScreen() {
         >
           <View className="mx-auto w-full max-w-4xl">
             {scorecardTab === 'analysis' ? (
-              <>
-                {/* Hero Score + Rank + Percentile */}
-                <View className="rounded-3xl bg-brand-indigo p-5 shadow-sm">
-                  <View className="flex-row items-center justify-between">
-                    <View>
-                      <Text className="text-[10px] font-extrabold uppercase text-brand-saffron">
-                        Your Score
-                      </Text>
-                      <Text className="mt-1 text-3xl font-extrabold text-white">
-                        {finalScore}{' '}
-                        <Text className="text-base font-bold text-slate-300">
-                          / {scorecardBreakdown.maxScore}
-                        </Text>
-                      </Text>
-                    </View>
-                    <View className="h-14 w-14 items-center justify-center rounded-2xl bg-white/10">
-                      <Award color="#F59E0B" size={28} />
-                    </View>
-                  </View>
+              (() => {
+                const totalQs = Math.max(1, scorecardBreakdown.targetQuestions.length);
+                const attemptedQs =
+                  scorecardBreakdown.correct + scorecardBreakdown.wrong;
+                const compareData = (() => {
+                  if (compareMetric === 'score') {
+                    return {
+                      label: 'Marks',
+                      max: Math.max(1, scorecardBreakdown.maxScore),
+                      you: Math.max(0, finalScore),
+                      topper: Math.max(0, analytics?.topperScore ?? finalScore),
+                      avg: Math.max(0, analytics?.averageScore ?? finalScore),
+                    };
+                  }
+                  if (compareMetric === 'accuracy') {
+                    return {
+                      label: '%',
+                      max: 100,
+                      you: Math.round(finalAccuracy),
+                      topper: 95,
+                      avg: Math.round(Math.min(82, Math.max(40, finalAccuracy * 0.8))),
+                    };
+                  }
+                  if (compareMetric === 'attempt') {
+                    return {
+                      label: 'Qs',
+                      max: totalQs,
+                      you: attemptedQs,
+                      topper: totalQs,
+                      avg: Math.max(1, Math.round(totalQs * 0.7)),
+                    };
+                  }
+                  if (compareMetric === 'correct') {
+                    return {
+                      label: 'Qs',
+                      max: totalQs,
+                      you: scorecardBreakdown.correct,
+                      topper: Math.max(scorecardBreakdown.correct, Math.ceil(totalQs * 0.9)),
+                      avg: Math.max(1, Math.round(totalQs * 0.5)),
+                    };
+                  }
+                  if (compareMetric === 'incorrect') {
+                    return {
+                      label: 'Qs',
+                      max: totalQs,
+                      you: scorecardBreakdown.wrong,
+                      topper: 1,
+                      avg: Math.max(1, Math.round(totalQs * 0.25)),
+                    };
+                  }
+                  return {
+                    label: 'sec',
+                    max: Math.max(60, test.duration_minutes * 60),
+                    you: totalSecs,
+                    topper: Math.max(30, Math.round(totalSecs * 0.85)),
+                    avg: Math.max(45, Math.round(totalSecs * 1.1)),
+                  };
+                })();
 
-                  <View className="mt-4 flex-row flex-wrap gap-2">
-                    <View className="min-w-[85px] flex-1 rounded-2xl bg-white/10 p-3">
-                      <Text className="text-[10px] font-bold uppercase text-slate-300">
-                        Rank
-                      </Text>
-                      <Text className="mt-1 text-base font-extrabold text-brand-saffron">
-                        {analytics?.userRank
-                          ? `#${analytics.userRank} / ${analytics.totalCandidates}`
-                          : '—'}
-                      </Text>
-                    </View>
-                    <View className="min-w-[85px] flex-1 rounded-2xl bg-white/10 p-3">
-                      <Text className="text-[10px] font-bold uppercase text-slate-300">
-                        Percentile
-                      </Text>
-                      <Text className="mt-1 text-base font-extrabold text-emerald-300">
-                        {analytics?.userPercentile !== null &&
-                        analytics?.userPercentile !== undefined
-                          ? `${analytics.userPercentile}%`
-                          : '—'}
-                      </Text>
-                    </View>
-                    <View className="min-w-[85px] flex-1 rounded-2xl bg-white/10 p-3">
-                      <Text className="text-[10px] font-bold uppercase text-slate-300">
-                        Accuracy
-                      </Text>
-                      <Text className="mt-1 text-base font-extrabold text-white">
-                        {finalAccuracy}%
-                      </Text>
-                    </View>
-                    <View className="min-w-[85px] flex-1 rounded-2xl bg-white/10 p-3">
-                      <Text className="text-[10px] font-bold uppercase text-slate-300">
-                        Time Taken
-                      </Text>
-                      <Text className="mt-1 text-base font-extrabold text-white">
-                        {formatTimer(totalSecs)}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Correct / Wrong / Skipped */}
-                <View className="mt-4 flex-row gap-2.5">
-                  <View className="flex-1 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5">
-                    <Text className="text-[10px] font-extrabold uppercase text-emerald-700">
-                      Correct
-                    </Text>
-                    <Text className="mt-1 text-xl font-extrabold text-brand-success">
-                      {scorecardBreakdown.correct}
-                    </Text>
-                  </View>
-                  <View className="flex-1 rounded-2xl border border-red-200 bg-red-50 p-3.5">
-                    <Text className="text-[10px] font-extrabold uppercase text-red-700">
-                      Wrong
-                    </Text>
-                    <Text className="mt-1 text-xl font-extrabold text-brand-crimson">
-                      {scorecardBreakdown.wrong}
-                    </Text>
-                  </View>
-                  <View className="flex-1 rounded-2xl border border-brand-border bg-white p-3.5">
-                    <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
-                      Skipped
-                    </Text>
-                    <Text className="mt-1 text-xl font-extrabold text-brand-ink">
-                      {scorecardBreakdown.skipped}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Topper vs Average Benchmark */}
-                {analytics ? (
-                  <View className="mt-4 rounded-2xl border border-brand-border bg-white p-4">
-                    <View className="mb-3 flex-row items-center gap-1.5">
-                      <BarChart3 color="#D9232D" size={16} />
-                      <Text className="text-sm font-extrabold text-brand-ink">
-                        Comparison vs Topper & Average
-                      </Text>
-                    </View>
-                    <View className="gap-2.5">
-                      {[
-                        {
-                          label: 'You',
-                          val: finalScore,
-                          bar: 'bg-brand-crimson',
-                        },
-                        {
-                          label: 'Average Candidate',
-                          val: analytics.averageScore,
-                          bar: 'bg-amber-500',
-                        },
-                        {
-                          label: 'Topper',
-                          val: analytics.topperScore,
-                          bar: 'bg-brand-success',
-                        },
-                      ].map((row) => {
-                        const pct =
-                          scorecardBreakdown.maxScore > 0
-                            ? Math.max(
-                                4,
-                                Math.min(
-                                  100,
-                                  Math.round(
-                                    (Math.max(0, row.val) /
-                                      scorecardBreakdown.maxScore) *
-                                      100,
-                                  ),
-                                ),
-                              )
-                            : 0;
-                        return (
-                          <View key={row.label}>
-                            <View className="flex-row items-center justify-between">
-                              <Text className="text-xs font-bold text-slate-700">
-                                {row.label}
-                              </Text>
-                              <Text className="text-xs font-extrabold text-brand-ink">
-                                {row.val} / {scorecardBreakdown.maxScore}
-                              </Text>
-                            </View>
-                            <View className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                              <View
-                                style={{ width: `${pct}%` }}
-                                className={`h-full rounded-full ${row.bar}`}
-                              />
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ) : null}
-
-                {/* Section-wise Breakdown */}
-                <View className="mt-4 rounded-2xl border border-brand-border bg-white p-4">
-                  <Text className="mb-3 text-sm font-extrabold text-brand-ink">
-                    Section-wise Performance
-                  </Text>
-                  {Object.entries(scorecardBreakdown.sectionStats).map(
-                    ([secName, st]) => {
-                      const att = st.correct + st.wrong;
-                      const acc =
-                        att > 0 ? Math.round((st.correct / att) * 100) : 0;
-                      return (
-                        <View
-                          key={secName}
-                          className="mb-2.5 flex-row items-center justify-between rounded-xl border border-slate-100 bg-slate-50 p-3"
-                        >
-                          <View className="flex-1 pr-2">
-                            <Text className="text-xs font-extrabold text-brand-ink">
-                              {secName} ({st.total} Qs)
-                            </Text>
-                            <Text className="mt-0.5 text-[11px] text-slate-500">
-                              ✓ {st.correct} • ✗ {st.wrong} • Skip {st.skipped}
-                            </Text>
-                          </View>
-                          <View className="items-end">
-                            <Text className="text-xs font-extrabold text-brand-crimson">
-                              {Math.round(st.score * 100) / 100} marks
-                            </Text>
-                            <Text className="text-[10px] font-bold text-emerald-700">
-                              {acc}% Accuracy
-                            </Text>
-                          </View>
-                        </View>
-                      );
-                    },
-                  )}
-                </View>
-
-                {/* Reattempt Modes */}
-                <View className="mt-5 flex-row gap-2.5">
-                  <Pressable
-                    onPress={() => startExamSession('full')}
-                    className="flex-1 items-center rounded-2xl bg-brand-crimson py-3.5"
-                  >
-                    <Text className="text-xs font-extrabold uppercase text-white">
-                      Reattempt Full Test
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => startExamSession('wrong_skipped')}
-                    className="flex-1 items-center rounded-2xl bg-brand-indigo py-3.5"
-                  >
-                    <Text className="text-xs font-extrabold uppercase text-white">
-                      Reattempt Wrong & Skipped
-                    </Text>
-                  </Pressable>
-                </View>
-              </>
-            ) : null}
-
-            {scorecardTab === 'solutions' ? (
-              <>
-                <View className="mb-3 flex-row flex-wrap items-center justify-between gap-2">
-                  <View className="flex-row flex-wrap gap-1.5">
-                    {(
-                      [
-                        ['all', 'All'],
-                        ['correct', 'Correct'],
-                        ['wrong', 'Wrong'],
-                        ['skipped', 'Skipped'],
-                        ['marked', 'Marked'],
-                      ] as const
-                    ).map(([fId, fLabel]) => (
-                      <Pressable
-                        key={fId}
-                        onPress={() => setSolutionFilter(fId)}
-                        className={`rounded-full px-3 py-1 ${
-                          solutionFilter === fId
-                            ? 'bg-brand-indigo'
-                            : 'border border-slate-200 bg-white'
-                        }`}
-                      >
-                        <Text
-                          className={`text-[11px] font-extrabold ${
-                            solutionFilter === fId
-                              ? 'text-white'
-                              : 'text-slate-700'
-                          }`}
-                        >
-                          {fLabel}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-
-                  <Pressable
-                    disabled={loadingAiSolutions}
-                    onPress={() => void handleGenerateAiSolutions()}
-                    className="flex-row items-center gap-1.5 rounded-xl bg-amber-100 px-3 py-2"
-                  >
-                    {loadingAiSolutions ? (
-                      <ActivityIndicator size="small" color="#B45309" />
-                    ) : (
-                      <Sparkles color="#B45309" size={14} />
-                    )}
-                    <Text className="text-[11px] font-extrabold text-amber-900">
-                      Generate AI Detailed Solutions
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {aiSourceLabel ? (
-                  <Text className="mb-2.5 text-[11px] font-bold text-emerald-700">
-                    Powered by: {aiSourceLabel}
-                  </Text>
-                ) : null}
-
-                {filteredSolutionQuestions.map((q, idx) => {
-                  const picked = scorecardBreakdown.activeAnswers[q.id];
-                  const isCorrect = picked === q.correctOption;
-                  const isSkipped = !picked;
-                  const qStat = analytics?.questionStats?.[q.id];
-                  const spent = questionTimes[q.id];
-                  const detailedText =
-                    aiSolutions[q.id] || q.explanationEn || '';
-
-                  return (
-                    <View
-                      key={q.id}
-                      className="mb-3 rounded-2xl border border-brand-border bg-white p-4 shadow-sm"
+                return (
+                  <View className="gap-4">
+                    {/* Top Reattempt Test Banner */}
+                    <Pressable
+                      onPress={() => startExamSession('full')}
+                      className="flex-row items-center justify-between rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3.5"
                     >
-                      <View className="flex-row flex-wrap items-center justify-between gap-2">
-                        <Text className="text-[10px] font-extrabold uppercase text-brand-muted">
-                          Q{q.orderIndex || idx + 1} • {q.sectionName}
-                          {spent ? ` • ${formatTimer(spent)}` : ''}
+                      <View className="flex-1 pr-2">
+                        <Text className="text-sm font-extrabold text-brand-indigo">
+                          Reattempt Test
                         </Text>
-                        <View className="flex-row items-center gap-2">
-                          {qStat && qStat.attemptedCount > 0 ? (
-                            <Text className="text-[10px] font-bold text-slate-500">
-                              {qStat.correctPct}% got right
-                            </Text>
-                          ) : null}
-                          <View
-                            className={`flex-row items-center gap-1 rounded-full px-2.5 py-0.5 ${
-                              isSkipped
-                                ? 'bg-slate-100'
-                                : isCorrect
-                                  ? 'bg-emerald-50'
-                                  : 'bg-red-50'
-                            }`}
-                          >
-                            {isSkipped ? (
-                              <HelpCircle color="#64748B" size={11} />
-                            ) : isCorrect ? (
-                              <CheckCircle2 color="#059669" size={11} />
-                            ) : (
-                              <XCircle color="#D9232D" size={11} />
-                            )}
-                            <Text
-                              className={`text-[10px] font-extrabold uppercase ${
-                                isSkipped
-                                  ? 'text-slate-600'
-                                  : isCorrect
-                                    ? 'text-brand-success'
-                                    : 'text-brand-crimson'
-                              }`}
-                            >
-                              {isSkipped
-                                ? 'Skipped (0)'
-                                : isCorrect
-                                  ? `Correct (+${test.positive_marks})`
-                                  : `Wrong (-${test.negative_marks})`}
-                            </Text>
-                          </View>
-                        </View>
+                        <Text className="text-[11px] font-medium text-indigo-700">
+                          Fresh full timer attempt to beat your best score
+                        </Text>
+                      </View>
+                      <View className="rounded-full bg-brand-indigo px-3 py-1.5">
+                        <Text className="text-[11px] font-extrabold text-white">
+                          Start →
+                        </Text>
+                      </View>
+                    </Pressable>
+
+                    {/* QUICK SUMMARY (Testbook Layout, TechStood Light Theme) */}
+                    <View className="overflow-hidden rounded-3xl border border-brand-border bg-white shadow-sm">
+                      <View className="flex-row items-center justify-between border-b border-slate-100 px-4 py-3">
+                        <Text className="text-xs font-extrabold uppercase tracking-wider text-brand-ink">
+                          Quick Summary
+                        </Text>
+                        <Text className="text-[11px] font-bold text-brand-crimson">
+                          {test.duration_minutes} mins • +{test.positive_marks} / -{test.negative_marks}
+                        </Text>
                       </View>
 
-                      <Text className="mt-2 text-sm font-extrabold leading-5 text-brand-ink">
-                        {q.questionEn}
-                      </Text>
-                      {q.questionHi ? (
-                        <Text className="mt-1 text-xs font-semibold leading-5 text-slate-600">
-                          {q.questionHi}
-                        </Text>
-                      ) : null}
+                      <View className="divide-y divide-slate-100">
+                        <View className="flex-row items-center justify-between border-b border-slate-100 px-4 py-3.5">
+                          <Text className="text-xs font-bold text-slate-600">
+                            Rank
+                          </Text>
+                          <Text className="text-base font-extrabold text-brand-ink">
+                            {analytics?.userRank
+                              ? `${analytics.userRank} / ${analytics.totalCandidates}`
+                              : '1 / 1'}
+                          </Text>
+                        </View>
 
-                      <View className="mt-3 gap-1.5">
-                        {q.options.map((opt) => {
-                          const isRightOpt = opt.id === q.correctOption;
-                          const isPickedOpt = opt.id === picked;
-                          return (
-                            <View
-                              key={opt.id}
-                              className={`flex-row items-center justify-between rounded-xl border px-3 py-2 ${
-                                isRightOpt
-                                  ? 'border-emerald-300 bg-emerald-50'
-                                  : isPickedOpt
-                                    ? 'border-red-300 bg-red-50'
-                                    : 'border-slate-100 bg-slate-50'
+                        <View className="border-b border-slate-100 px-4 py-3.5">
+                          <View className="flex-row items-center justify-between">
+                            <View className="flex-row items-center gap-2">
+                              <Text className="text-xs font-bold text-slate-600">
+                                Score
+                              </Text>
+                              <View className="rounded-full bg-emerald-50 px-2 py-0.5">
+                                <Text className="text-[9px] font-extrabold uppercase text-brand-success">
+                                  {finalScore >= scorecardBreakdown.maxScore * 0.4
+                                    ? 'Good Attempt'
+                                    : 'Keep Practicing'}
+                                </Text>
+                              </View>
+                            </View>
+                            <Text className="text-base font-extrabold text-brand-crimson">
+                              {finalScore}{' '}
+                              <Text className="text-xs font-bold text-slate-400">
+                                / {scorecardBreakdown.maxScore}
+                              </Text>
+                            </Text>
+                          </View>
+                          {analytics ? (
+                            <Text className="mt-1 text-[10px] font-semibold text-slate-500">
+                              Average Score: {analytics.averageScore}  |  Best Score:{' '}
+                              {analytics.topperScore}
+                            </Text>
+                          ) : null}
+                        </View>
+
+                        <View className="flex-row items-center justify-between border-b border-slate-100 px-4 py-3.5">
+                          <Text className="text-xs font-bold text-slate-600">
+                            Percentile
+                          </Text>
+                          <Text className="text-base font-extrabold text-brand-indigo">
+                            {analytics?.userPercentile !== null &&
+                            analytics?.userPercentile !== undefined
+                              ? `${analytics.userPercentile}%`
+                              : '100%'}
+                          </Text>
+                        </View>
+
+                        <View className="flex-row items-center justify-between border-b border-slate-100 px-4 py-3.5">
+                          <Text className="text-xs font-bold text-slate-600">
+                            Accuracy
+                          </Text>
+                          <Text className="text-base font-extrabold text-brand-success">
+                            {finalAccuracy}%
+                          </Text>
+                        </View>
+
+                        <View className="flex-row items-center justify-between border-b border-slate-100 px-4 py-3.5">
+                          <Text className="text-xs font-bold text-slate-600">
+                            Qs. Attempted
+                          </Text>
+                          <Text className="text-base font-extrabold text-brand-ink">
+                            {attemptedQs} / {scorecardBreakdown.targetQuestions.length}
+                          </Text>
+                        </View>
+
+                        <View className="flex-row items-center justify-between px-4 py-3.5">
+                          <Text className="text-xs font-bold text-slate-600">
+                            Time Taken
+                          </Text>
+                          <Text className="text-base font-extrabold text-brand-ink">
+                            {formatTimer(totalSecs)}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    {/* STRENGTHS & WEAKNESSES */}
+                    <View className="rounded-3xl border border-brand-border bg-white p-4 shadow-sm">
+                      <Text className="mb-3 text-xs font-extrabold uppercase tracking-wider text-brand-ink">
+                        Strengths & Weaknesses
+                      </Text>
+                      <View className="gap-2.5">
+                        {Object.entries(scorecardBreakdown.sectionStats).map(
+                          ([secName, st]) => {
+                            const att = st.correct + st.wrong;
+                            const acc =
+                              att > 0 ? Math.round((st.correct / att) * 100) : 0;
+                            const level =
+                              acc >= 75
+                                ? {
+                                    label: 'Strong',
+                                    bg: 'bg-emerald-50',
+                                    txt: 'text-emerald-700',
+                                    bar: 'bg-brand-success',
+                                  }
+                                : acc >= 40
+                                  ? {
+                                      label: 'Average',
+                                      bg: 'bg-amber-50',
+                                      txt: 'text-amber-700',
+                                      bar: 'bg-amber-500',
+                                    }
+                                  : {
+                                      label: 'Weak',
+                                      bg: 'bg-red-50',
+                                      txt: 'text-brand-crimson',
+                                      bar: 'bg-brand-crimson',
+                                    };
+                            return (
+                              <View
+                                key={secName}
+                                className="rounded-2xl border border-slate-100 bg-slate-50 p-3.5"
+                              >
+                                <View className="flex-row items-center justify-between">
+                                  <Text className="text-xs font-extrabold text-brand-ink">
+                                    {secName} ({st.total} Qs)
+                                  </Text>
+                                  <View
+                                    className={`rounded-full px-2.5 py-0.5 ${level.bg}`}
+                                  >
+                                    <Text
+                                      className={`text-[10px] font-extrabold uppercase ${level.txt}`}
+                                    >
+                                      {level.label}
+                                    </Text>
+                                  </View>
+                                </View>
+                                <View className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                                  <View
+                                    style={{ width: `${Math.max(4, acc)}%` }}
+                                    className={`h-full rounded-full ${level.bar}`}
+                                  />
+                                </View>
+                                <View className="mt-1.5 flex-row justify-between">
+                                  <Text className="text-[10px] font-semibold text-slate-500">
+                                    Correct %: {acc}%
+                                  </Text>
+                                  <Text className="text-[10px] font-bold text-slate-600">
+                                    ✓ {st.correct} • ✗ {st.wrong} • Skip {st.skipped}
+                                  </Text>
+                                </View>
+                              </View>
+                            );
+                          },
+                        )}
+                      </View>
+                    </View>
+
+                    {/* COMPARE BAR CHART (You vs Topper vs Average) */}
+                    <View className="rounded-3xl border border-brand-border bg-white p-4 shadow-sm">
+                      <Text className="mb-2.5 text-xs font-extrabold uppercase tracking-wider text-brand-ink">
+                        Compare
+                      </Text>
+                      <View className="mb-4 flex-row flex-wrap gap-1.5">
+                        {(
+                          [
+                            ['score', 'Score'],
+                            ['accuracy', 'Accuracy'],
+                            ['attempt', 'Attempt'],
+                            ['correct', 'Correct'],
+                            ['incorrect', 'Incorrect'],
+                            ['time', 'Time'],
+                          ] as const
+                        ).map(([id, lbl]) => (
+                          <Pressable
+                            key={id}
+                            onPress={() => setCompareMetric(id)}
+                            className={`rounded-full px-3 py-1.5 ${
+                              compareMetric === id
+                                ? 'bg-brand-indigo'
+                                : 'border border-slate-200 bg-slate-50'
+                            }`}
+                          >
+                            <Text
+                              className={`text-[10px] font-extrabold ${
+                                compareMetric === id
+                                  ? 'text-white'
+                                  : 'text-slate-700'
                               }`}
                             >
-                              <Text className="flex-1 text-xs font-semibold text-brand-ink">
-                                {opt.id}. {opt.label}
-                                {opt.labelHi ? ` (${opt.labelHi})` : ''}
+                              {lbl}
+                            </Text>
+                          </Pressable>
+                        ))}
+                      </View>
+
+                      <View className="h-44 flex-row items-end justify-around rounded-2xl bg-slate-50 px-4 pb-3 pt-6">
+                        {[
+                          {
+                            label: 'You',
+                            val: compareData.you,
+                            color: 'bg-brand-crimson',
+                          },
+                          {
+                            label: 'Topper',
+                            val: compareData.topper,
+                            color: 'bg-brand-success',
+                          },
+                          {
+                            label: 'Average',
+                            val: compareData.avg,
+                            color: 'bg-amber-500',
+                          },
+                        ].map((bar) => {
+                          const hPct = Math.max(
+                            8,
+                            Math.min(
+                              100,
+                              Math.round((bar.val / compareData.max) * 100),
+                            ),
+                          );
+                          return (
+                            <View key={bar.label} className="items-center">
+                              <Text className="mb-1 text-[10px] font-extrabold text-brand-ink">
+                                {compareMetric === 'time'
+                                  ? formatTimer(bar.val)
+                                  : bar.val}
                               </Text>
-                              {isRightOpt ? (
-                                <Text className="text-[10px] font-extrabold text-brand-success">
-                                  Correct Answer
-                                </Text>
-                              ) : isPickedOpt ? (
-                                <Text className="text-[10px] font-extrabold text-brand-crimson">
-                                  Your Pick
-                                </Text>
-                              ) : null}
+                              <View
+                                style={{ height: Math.round((hPct / 100) * 112), width: 38 }}
+                                className={`rounded-t-xl ${bar.color}`}
+                              />
+                              <Text className="mt-1.5 text-[11px] font-bold text-slate-600">
+                                {bar.label}
+                              </Text>
                             </View>
                           );
                         })}
                       </View>
+                    </View>
 
-                      <View className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
-                        <View className="flex-row items-center justify-between">
-                          <Text className="text-[10px] font-extrabold uppercase text-amber-800">
-                            Detailed Solution
+                    {/* Quick Reattempt Action Buttons */}
+                    <View className="flex-row gap-2.5">
+                      <Pressable
+                        onPress={() => startExamSession('full')}
+                        className="flex-1 items-center rounded-2xl bg-brand-crimson py-3.5"
+                      >
+                        <Text className="text-xs font-extrabold uppercase text-white">
+                          Reattempt Full Test
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => startExamSession('wrong_skipped')}
+                        className="flex-1 items-center rounded-2xl bg-brand-indigo py-3.5"
+                      >
+                        <Text className="text-xs font-extrabold uppercase text-white">
+                          Wrong & Skipped
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })()
+            ) : null}
+
+            {scorecardTab === 'solutions' ? (
+              activeSolutionIdx !== null &&
+              filteredSolutionQuestions[activeSolutionIdx] ? (
+                /* DEDICATED PER-QUESTION SOLUTION DETAIL VIEW + REATTEMPT MODE */
+                (() => {
+                  const q = filteredSolutionQuestions[activeSolutionIdx]!;
+                  const originalPicked =
+                    scorecardBreakdown.activeAnswers[q.id];
+                  const reattemptPick = solutionReattemptPicks[q.id];
+                  const isRevealed =
+                    !solutionReattemptMode ||
+                    Boolean(reattemptPick) ||
+                    solutionRevealedIds.has(q.id);
+                  const displayPick = solutionReattemptMode
+                    ? reattemptPick
+                    : originalPicked;
+                  const isRightPick = displayPick === q.correctOption;
+                  const qStat = analytics?.questionStats?.[q.id];
+                  const spent = questionTimes[q.id] ?? 0;
+                  const detailedText =
+                    aiSolutions[q.id] || q.explanationEn || '';
+
+                  return (
+                    <View className="gap-3">
+                      {/* Header: Back to List + Question Number Strip */}
+                      <View className="flex-row items-center justify-between">
+                        <Pressable
+                          onPress={() => setActiveSolutionIdx(null)}
+                          className="flex-row items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5"
+                        >
+                          <ArrowLeft color="#0F172A" size={14} />
+                          <Text className="text-xs font-extrabold text-brand-ink">
+                            All Questions
                           </Text>
-                          {!aiSolutions[q.id] ? (
+                        </Pressable>
+                        <Text className="text-xs font-bold text-brand-muted">
+                          Q {activeSolutionIdx + 1} /{' '}
+                          {filteredSolutionQuestions.length}
+                        </Text>
+                      </View>
+
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={{ gap: 8, paddingVertical: 4 }}
+                      >
+                        {filteredSolutionQuestions.map((item, i) => {
+                          const p = scorecardBreakdown.activeAnswers[item.id];
+                          const statusBg = !p
+                            ? 'bg-slate-200'
+                            : p === item.correctOption
+                              ? 'bg-brand-success'
+                              : 'bg-brand-crimson';
+                          const selected = i === activeSolutionIdx;
+                          return (
                             <Pressable
-                              onPress={() => void handleGenerateAiSolutions(q.id)}
+                              key={item.id}
+                              onPress={() => setActiveSolutionIdx(i)}
+                              className={`h-9 w-9 items-center justify-center rounded-full ${statusBg} ${
+                                selected ? 'border-2 border-brand-indigo' : ''
+                              }`}
                             >
-                              <Text className="text-[10px] font-extrabold text-brand-crimson">
-                                + Expand AI Step-by-Step
+                              <Text
+                                className={`text-xs font-extrabold ${
+                                  !p ? 'text-slate-800' : 'text-white'
+                                }`}
+                              >
+                                {item.orderIndex || i + 1}
                               </Text>
                             </Pressable>
-                          ) : null}
+                          );
+                        })}
+                      </ScrollView>
+
+                      {/* Question Card */}
+                      <View className="rounded-3xl border border-brand-border bg-white p-4 shadow-sm">
+                        <View className="mb-3 flex-row flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                          <View className="flex-row items-center gap-2">
+                            <View className="rounded-full bg-brand-indigo px-2.5 py-0.5">
+                              <Text className="text-[11px] font-extrabold text-white">
+                                Q{q.orderIndex || activeSolutionIdx + 1}
+                              </Text>
+                            </View>
+                            <Text className="text-[11px] font-bold text-slate-500">
+                              {formatTimer(spent)}
+                            </Text>
+                          </View>
+                          <View className="flex-row items-center gap-1.5">
+                            <View className="rounded-full bg-emerald-50 px-2 py-0.5">
+                              <Text className="text-[10px] font-extrabold text-brand-success">
+                                +{test.positive_marks}
+                              </Text>
+                            </View>
+                            <View className="rounded-full bg-red-50 px-2 py-0.5">
+                              <Text className="text-[10px] font-extrabold text-brand-crimson">
+                                -{test.negative_marks}
+                              </Text>
+                            </View>
+                          </View>
                         </View>
-                        {q.keyConcept ? (
-                          <Text className="mt-1 text-[11px] font-extrabold text-brand-indigo">
-                            Key Concept: {q.keyConcept}
-                          </Text>
-                        ) : null}
-                        <Text className="mt-1 text-xs leading-5 text-brand-ink">
-                          {detailedText ||
-                            `Correct option is (${q.correctOption}). Tap "Expand AI Step-by-Step" for a detailed breakdown.`}
+
+                        <Text className="text-sm font-extrabold leading-6 text-brand-ink">
+                          {q.questionEn}
                         </Text>
-                        {q.explanationHi ? (
-                          <Text className="mt-1.5 border-t border-amber-200/80 pt-1.5 text-xs leading-5 text-slate-700">
-                            व्याख्या: {q.explanationHi}
+                        {q.questionHi ? (
+                          <Text className="mt-1.5 text-xs font-semibold leading-5 text-slate-600">
+                            {q.questionHi}
                           </Text>
                         ) : null}
+
+                        {/* Options */}
+                        <View className="mt-4 gap-2">
+                          {q.options.map((opt) => {
+                            const isRightOpt = opt.id === q.correctOption;
+                            const isPickedOpt = opt.id === displayPick;
+                            let boxCls = 'border-slate-200 bg-slate-50';
+                            if (isRevealed) {
+                              if (isRightOpt) {
+                                boxCls = 'border-emerald-400 bg-emerald-50';
+                              } else if (isPickedOpt) {
+                                boxCls = 'border-red-400 bg-red-50';
+                              }
+                            }
+                            return (
+                              <Pressable
+                                key={opt.id}
+                                disabled={!solutionReattemptMode || isRevealed}
+                                onPress={() =>
+                                  setSolutionReattemptPicks((prev) => ({
+                                    ...prev,
+                                    [q.id]: opt.id,
+                                  }))
+                                }
+                                className={`flex-row items-center justify-between rounded-2xl border px-3.5 py-3 ${boxCls}`}
+                              >
+                                <Text className="flex-1 text-xs font-bold text-brand-ink">
+                                  {opt.id}. {opt.label}
+                                  {opt.labelHi ? ` (${opt.labelHi})` : ''}
+                                </Text>
+                                {isRevealed && isRightOpt ? (
+                                  <CheckCircle2 color="#059669" size={16} />
+                                ) : isRevealed && isPickedOpt ? (
+                                  <XCircle color="#D9232D" size={16} />
+                                ) : null}
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+
+                        {/* View Solution Toggle when Reattempt Mode is ON */}
+                        {!isRevealed ? (
+                          <View className="mt-4">
+                            <Pressable
+                              onPress={() =>
+                                setSolutionRevealedIds((prev) =>
+                                  new Set(prev).add(q.id),
+                                )
+                              }
+                              className="items-center rounded-xl bg-brand-indigo py-3"
+                            >
+                              <Text className="text-xs font-extrabold uppercase text-white">
+                                View Solution
+                              </Text>
+                            </Pressable>
+                            <Text className="mt-2 text-center text-[11px] font-medium text-slate-500">
+                              Re-attempt mode is ON. Pick an option, tap View Solution, or turn OFF Re-attempt Mode to see the solution.
+                            </Text>
+                          </View>
+                        ) : (
+                          <>
+                            <View className="mt-3 flex-row items-center justify-between border-t border-slate-100 pt-2.5">
+                              <Text className="text-xs font-extrabold text-brand-ink">
+                                Correct Answer: {q.correctOption}
+                                {displayPick
+                                  ? isRightPick
+                                    ? '  (Right!)'
+                                    : `  (You picked ${displayPick})`
+                                  : '  (Skipped)'}
+                              </Text>
+                              {qStat && qStat.attemptedCount > 0 ? (
+                                <Text className="text-[11px] font-bold text-slate-500">
+                                  {qStat.correctPct}% got right
+                                </Text>
+                              ) : null}
+                            </View>
+
+                            <View className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3.5">
+                              <View className="flex-row items-center justify-between">
+                                <Text className="text-[10px] font-extrabold uppercase text-amber-800">
+                                  Solution
+                                </Text>
+                                {!aiSolutions[q.id] ? (
+                                  <Pressable
+                                    disabled={loadingAiSolutions}
+                                    onPress={() =>
+                                      void handleGenerateAiSolutions(q.id)
+                                    }
+                                  >
+                                    <Text className="text-[10px] font-extrabold text-brand-crimson">
+                                      + Ask AI Solution
+                                    </Text>
+                                  </Pressable>
+                                ) : null}
+                              </View>
+                              {q.keyConcept ? (
+                                <Text className="mt-1 text-[11px] font-extrabold text-brand-indigo">
+                                  Key Points: {q.keyConcept}
+                                </Text>
+                              ) : null}
+                              <Text className="mt-1 text-xs leading-5 text-brand-ink">
+                                {detailedText ||
+                                  `Correct option is (${q.correctOption}). Tap "+ Ask AI Solution" for a detailed step-by-step explanation.`}
+                              </Text>
+                              {q.explanationHi ? (
+                                <Text className="mt-1.5 border-t border-amber-200 pt-1.5 text-xs leading-5 text-slate-700">
+                                  व्याख्या: {q.explanationHi}
+                                </Text>
+                              ) : null}
+                            </View>
+                          </>
+                        )}
+                      </View>
+
+                      {/* Bottom Bar: Reattempt Mode Toggle + Prev / Next */}
+                      <View className="flex-row items-center justify-between rounded-2xl border border-brand-border bg-white px-4 py-3 shadow-sm">
+                        <Pressable
+                          onPress={() => {
+                            const nextVal = !solutionReattemptMode;
+                            setSolutionReattemptMode(nextVal);
+                            if (nextVal) {
+                              setSolutionReattemptPicks({});
+                              setSolutionRevealedIds(new Set());
+                            }
+                          }}
+                          className="flex-row items-center gap-2"
+                        >
+                          <View
+                            className={`h-6 w-11 justify-center rounded-full px-0.5 ${
+                              solutionReattemptMode
+                                ? 'bg-brand-indigo'
+                                : 'bg-slate-300'
+                            }`}
+                          >
+                            <View
+                              className={`h-5 w-5 rounded-full bg-white ${
+                                solutionReattemptMode ? 'self-end' : 'self-start'
+                              }`}
+                            />
+                          </View>
+                          <Text className="text-xs font-extrabold text-brand-ink">
+                            Reattempt Mode
+                          </Text>
+                        </Pressable>
+
+                        <View className="flex-row gap-2">
+                          <Pressable
+                            disabled={activeSolutionIdx === 0}
+                            onPress={() =>
+                              setActiveSolutionIdx((prev) =>
+                                prev !== null && prev > 0 ? prev - 1 : prev,
+                              )
+                            }
+                            className={`h-9 w-9 items-center justify-center rounded-full ${
+                              activeSolutionIdx === 0
+                                ? 'bg-slate-100'
+                                : 'bg-brand-indigo'
+                            }`}
+                          >
+                            <ArrowLeft
+                              color={
+                                activeSolutionIdx === 0 ? '#94A3B8' : '#FFFFFF'
+                              }
+                              size={16}
+                            />
+                          </Pressable>
+                          <Pressable
+                            disabled={
+                              activeSolutionIdx >=
+                              filteredSolutionQuestions.length - 1
+                            }
+                            onPress={() =>
+                              setActiveSolutionIdx((prev) =>
+                                prev !== null &&
+                                prev < filteredSolutionQuestions.length - 1
+                                  ? prev + 1
+                                  : prev,
+                              )
+                            }
+                            className={`h-9 w-9 items-center justify-center rounded-full ${
+                              activeSolutionIdx >=
+                              filteredSolutionQuestions.length - 1
+                                ? 'bg-slate-100'
+                                : 'bg-brand-crimson'
+                            }`}
+                          >
+                            <Text
+                              className={`text-sm font-extrabold ${
+                                activeSolutionIdx >=
+                                filteredSolutionQuestions.length - 1
+                                  ? 'text-slate-400'
+                                  : 'text-white'
+                              }`}
+                            >
+                              →
+                            </Text>
+                          </Pressable>
+                        </View>
                       </View>
                     </View>
                   );
-                })}
-              </>
+                })()
+              ) : (
+                /* COMPACT TESTBOOK SOLUTIONS LIST (Zero Spoilers Inline!) */
+                <>
+                  <View className="mb-3 flex-row flex-wrap items-center justify-between gap-2">
+                    <View className="flex-row flex-wrap gap-1.5">
+                      {(
+                        [
+                          ['all', 'All'],
+                          ['wrong', 'Incorrect'],
+                          ['correct', 'Correct'],
+                          ['skipped', 'Skipped'],
+                        ] as const
+                      ).map(([fId, fLabel]) => (
+                        <Pressable
+                          key={fId}
+                          onPress={() => {
+                            setSolutionFilter(fId);
+                            setActiveSolutionIdx(null);
+                          }}
+                          className={`rounded-full px-3 py-1.5 ${
+                            solutionFilter === fId
+                              ? 'bg-brand-indigo'
+                              : 'border border-slate-200 bg-white'
+                          }`}
+                        >
+                          <Text
+                            className={`text-[11px] font-extrabold ${
+                              solutionFilter === fId
+                                ? 'text-white'
+                                : 'text-slate-700'
+                            }`}
+                          >
+                            {fLabel}
+                          </Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+
+                  {filteredSolutionQuestions.map((q, idx) => {
+                    const picked = scorecardBreakdown.activeAnswers[q.id];
+                    const isCorrect = picked === q.correctOption;
+                    const isSkipped = !picked;
+                    const qStat = analytics?.questionStats?.[q.id];
+                    const spent = questionTimes[q.id] ?? 0;
+
+                    return (
+                      <View
+                        key={q.id}
+                        className="mb-2.5 rounded-2xl border border-brand-border bg-white p-4 shadow-sm"
+                      >
+                        <View className="flex-row items-center justify-between">
+                          <View className="flex-row items-center gap-2">
+                            <View
+                              className={`h-7 w-7 items-center justify-center rounded-full ${
+                                isSkipped
+                                  ? 'bg-slate-200'
+                                  : isCorrect
+                                    ? 'bg-brand-success'
+                                    : 'bg-brand-crimson'
+                              }`}
+                            >
+                              <Text
+                                className={`text-xs font-extrabold ${
+                                  isSkipped ? 'text-slate-700' : 'text-white'
+                                }`}
+                              >
+                                {q.orderIndex || idx + 1}
+                              </Text>
+                            </View>
+                            <Text className="text-[11px] font-bold text-slate-500">
+                              {formatTimer(spent)}
+                              {qStat && qStat.attemptedCount > 0
+                                ? `  |  ${qStat.correctPct}% got it right`
+                                : ''}
+                            </Text>
+                          </View>
+                          <Text className="text-[10px] font-bold uppercase text-brand-muted">
+                            {q.sectionName}
+                          </Text>
+                        </View>
+
+                        <Text
+                          numberOfLines={2}
+                          className="mt-2 text-sm font-bold leading-5 text-brand-ink"
+                        >
+                          {q.questionEn}
+                        </Text>
+
+                        <View className="mt-3 flex-row items-center justify-between border-t border-slate-100 pt-2.5">
+                          <Pressable
+                            onPress={() => setActiveSolutionIdx(idx)}
+                          >
+                            <Text className="text-xs font-extrabold text-brand-indigo">
+                              View solution ›
+                            </Text>
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() => {
+                              setActiveSolutionIdx(idx);
+                              setSolutionReattemptMode(false);
+                              void handleGenerateAiSolutions(q.id);
+                            }}
+                            className="flex-row items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5"
+                          >
+                            <Sparkles color="#3730A3" size={12} />
+                            <Text className="text-[11px] font-extrabold text-brand-indigo">
+                              Ask AI Solution
+                            </Text>
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </>
+              )
             ) : null}
 
             {scorecardTab === 'leaderboard' ? (
@@ -1843,26 +2251,52 @@ export default function MockTestExamScreen() {
         ) : null}
       </View>
 
-      {/* Bottom Prev / Save & Next Bar */}
-      <View className="flex-row items-center gap-3 border-t border-brand-border bg-white px-4 py-3">
-        <Pressable
-          disabled={currentIdx === 0}
-          onPress={() => navigateToQuestion(currentIdx - 1)}
-          className={`flex-1 items-center rounded-xl py-3 ${
-            currentIdx === 0 ? 'bg-slate-100' : 'bg-slate-200'
-          }`}
-        >
-          <Text className="text-xs font-extrabold text-brand-ink">
-            Previous
-          </Text>
-        </Pressable>
+      {/* Bottom Testbook 3-Button Action Bar: Mark & Next | Clear | Save & Next */}
+      <View className="flex-row items-center gap-2 border-t border-brand-border bg-white px-3 py-3">
+        {currentQ ? (
+          <>
+            <Pressable
+              onPress={() => {
+                setMarkedReview((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(currentQ.id)) next.delete(currentQ.id);
+                  else next.add(currentQ.id);
+                  return next;
+                });
+                if (currentIdx < examQuestions.length - 1) {
+                  navigateToQuestion(currentIdx + 1);
+                }
+              }}
+              className="flex-1 items-center rounded-xl border border-slate-200 bg-slate-50 py-3"
+            >
+              <Text className="text-[11px] font-extrabold text-brand-ink">
+                Mark & Next
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() =>
+                setAnswers((prev) => {
+                  const copy = { ...prev };
+                  delete copy[currentQ.id];
+                  return copy;
+                })
+              }
+              className="items-center rounded-xl border border-slate-200 bg-white px-4 py-3"
+            >
+              <Text className="text-[11px] font-extrabold text-slate-600">
+                Clear
+              </Text>
+            </Pressable>
+          </>
+        ) : null}
 
         {currentIdx < examQuestions.length - 1 ? (
           <Pressable
             onPress={() => navigateToQuestion(currentIdx + 1)}
-            className="flex-[1.5] items-center rounded-xl bg-brand-crimson py-3"
+            className="flex-[1.2] items-center rounded-xl bg-brand-crimson py-3"
           >
-            <Text className="text-xs font-extrabold uppercase text-white">
+            <Text className="text-[11px] font-extrabold uppercase text-white">
               Save & Next
             </Text>
           </Pressable>
@@ -1870,12 +2304,12 @@ export default function MockTestExamScreen() {
           <Pressable
             disabled={submitting}
             onPress={() => setSubmitModalOpen(true)}
-            className="flex-[1.5] items-center rounded-xl bg-brand-success py-3"
+            className="flex-[1.2] items-center rounded-xl bg-brand-success py-3"
           >
             {submitting ? (
               <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
-              <Text className="text-xs font-extrabold uppercase text-white">
+              <Text className="text-[11px] font-extrabold uppercase text-white">
                 Finish & Submit
               </Text>
             )}

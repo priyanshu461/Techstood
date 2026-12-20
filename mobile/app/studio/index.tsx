@@ -39,7 +39,10 @@ import {
   getTestCategoryMeta,
   type TestCategory,
 } from '@/lib/testConfig';
-import { encodeQuestionExplanationWithMeta } from '@/lib/testbookHelper';
+import {
+  encodeQuestionExplanationWithMeta,
+  parseMockQuestion,
+} from '@/lib/testbookHelper';
 import { extractYouTubeVideoId } from '@/lib/youtube';
 import { useAuthStore } from '@/store/useAuthStore';
 import type {
@@ -147,6 +150,9 @@ export default function TeacherStudioScreen() {
   const [correctOpt, setCorrectOpt] = useState<'A' | 'B' | 'C' | 'D'>('A');
   const [qExplanation, setQExplanation] = useState('');
   const [qExplanationHi, setQExplanationHi] = useState('');
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(
+    null,
+  );
   const [savingQuestion, setSavingQuestion] = useState(false);
 
   // Batch Announcement quick publisher
@@ -836,30 +842,54 @@ export default function TeacherStudioScreen() {
         keyConcept: qKeyConcept.trim(),
       });
 
-      const { data, error } = await supabase
-        .from('mock_questions')
-        .insert({
-          test_id: selectedTestId,
-          question_text: qText.trim(),
-          options_json: [
-            { id: 'A', label: optA.trim() },
-            { id: 'B', label: optB.trim() },
-            { id: 'C', label: optC.trim() },
-            { id: 'D', label: optD.trim() },
-          ],
-          correct_option: correctOpt,
-          explanation: encodedExplanation,
-          order_index: testQuestions.length + 1,
-        })
-        .select('*')
-        .single<MockQuestion>();
+      const payload = {
+        question_text: qText.trim(),
+        options_json: [
+          { id: 'A', label: optA.trim() },
+          { id: 'B', label: optB.trim() },
+          { id: 'C', label: optC.trim() },
+          { id: 'D', label: optD.trim() },
+        ],
+        correct_option: correctOpt,
+        explanation: encodedExplanation,
+      };
+
+      const { data, error } = editingQuestionId
+        ? await supabase
+            .from('mock_questions')
+            .update(payload)
+            .eq('id', editingQuestionId)
+            .select('*')
+            .single<MockQuestion>()
+        : await supabase
+            .from('mock_questions')
+            .insert({
+              test_id: selectedTestId,
+              ...payload,
+              order_index: testQuestions.length + 1,
+            })
+            .select('*')
+            .single<MockQuestion>();
 
       if (error || !data) {
-        Alert.alert('Error', error?.message ?? 'Failed to add question.');
+        Alert.alert(
+          'Error',
+          error?.message ??
+            (editingQuestionId
+              ? 'Failed to update question.'
+              : 'Failed to add question.'),
+        );
         return;
       }
 
-      setTestQuestions((prev) => [...prev, data]);
+      if (editingQuestionId) {
+        setTestQuestions((prev) =>
+          prev.map((item) => (item.id === editingQuestionId ? data : item)),
+        );
+        setEditingQuestionId(null);
+      } else {
+        setTestQuestions((prev) => [...prev, data]);
+      }
       setQText('');
       setQTextHi('');
       setQKeyConcept('');
@@ -871,6 +901,44 @@ export default function TeacherStudioScreen() {
       setQExplanationHi('');
     } finally {
       setSavingQuestion(false);
+    }
+  };
+
+  const handleStartEditQuestion = (raw: MockQuestion) => {
+    const parsed = parseMockQuestion(raw);
+    setEditingQuestionId(raw.id);
+    setQSection(parsed.sectionName || 'General');
+    setQText(parsed.questionEn);
+    setQTextHi(parsed.questionHi);
+    setQKeyConcept(parsed.keyConcept);
+    setOptA(parsed.options.find((o) => o.id === 'A')?.label ?? '');
+    setOptB(parsed.options.find((o) => o.id === 'B')?.label ?? '');
+    setOptC(parsed.options.find((o) => o.id === 'C')?.label ?? '');
+    setOptD(parsed.options.find((o) => o.id === 'D')?.label ?? '');
+    if (
+      parsed.correctOption === 'A' ||
+      parsed.correctOption === 'B' ||
+      parsed.correctOption === 'C' ||
+      parsed.correctOption === 'D'
+    ) {
+      setCorrectOpt(parsed.correctOption);
+    }
+    setQExplanation(parsed.explanationEn);
+    setQExplanationHi(parsed.explanationHi);
+  };
+
+  const handleDeleteQuestion = async (questionId: string) => {
+    const { error } = await supabase
+      .from('mock_questions')
+      .delete()
+      .eq('id', questionId);
+    if (error) {
+      Alert.alert('Delete Error', error.message);
+      return;
+    }
+    setTestQuestions((prev) => prev.filter((q) => q.id !== questionId));
+    if (editingQuestionId === questionId) {
+      setEditingQuestionId(null);
     }
   };
 
@@ -1247,7 +1315,45 @@ export default function TeacherStudioScreen() {
                     </Pressable>
                   </View>
 
-                  <View className="mt-3 flex-row gap-2">
+                  <Text className="mb-1.5 mt-3 text-[10px] font-bold uppercase text-brand-muted">
+                Quick Marking Scheme Presets
+              </Text>
+              <View className="mb-2 flex-row flex-wrap gap-1.5">
+                {(
+                  [
+                    ['1', '0.25'],
+                    ['1', '0.33'],
+                    ['2', '0.5'],
+                    ['4', '1'],
+                  ] as const
+                ).map(([pos, neg]) => {
+                  const active = testPosMarks === pos && testNegMarks === neg;
+                  return (
+                    <Pressable
+                      key={`${pos}-${neg}`}
+                      onPress={() => {
+                        setTestPosMarks(pos);
+                        setTestNegMarks(neg);
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 ${
+                        active
+                          ? 'border-brand-crimson bg-red-50'
+                          : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <Text
+                        className={`text-[11px] font-extrabold ${
+                          active ? 'text-brand-crimson' : 'text-slate-700'
+                        }`}
+                      >
+                        +{pos} / -{neg}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View className="mt-1 flex-row gap-2">
                     {session.status !== 'ended' ? (
                       <Pressable
                         disabled={busy}
@@ -1728,7 +1834,45 @@ export default function TeacherStudioScreen() {
                 />
               </View>
 
-              <View className="mt-3 flex-row gap-2">
+              <Text className="mb-1.5 mt-3 text-[10px] font-bold uppercase text-brand-muted">
+                Quick Marking Scheme Presets
+              </Text>
+              <View className="mb-2 flex-row flex-wrap gap-1.5">
+                {(
+                  [
+                    ['1', '0.25'],
+                    ['1', '0.33'],
+                    ['2', '0.5'],
+                    ['4', '1'],
+                  ] as const
+                ).map(([pos, neg]) => {
+                  const active = testPosMarks === pos && testNegMarks === neg;
+                  return (
+                    <Pressable
+                      key={`${pos}-${neg}`}
+                      onPress={() => {
+                        setTestPosMarks(pos);
+                        setTestNegMarks(neg);
+                      }}
+                      className={`rounded-lg border px-2.5 py-1 ${
+                        active
+                          ? 'border-brand-crimson bg-red-50'
+                          : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <Text
+                        className={`text-[11px] font-extrabold ${
+                          active ? 'text-brand-crimson' : 'text-slate-700'
+                        }`}
+                      >
+                        +{pos} / -{neg}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View className="mt-1 flex-row gap-2">
                 <View className="flex-1">
                   <Text className="mb-1 text-[10px] font-bold uppercase text-brand-muted">
                     Mins
@@ -1958,22 +2102,101 @@ export default function TeacherStudioScreen() {
                   onChangeText={setQExplanationHi}
                 />
 
-                <Pressable
-                  disabled={savingQuestion}
-                  onPress={handleAddQuestion}
-                  className="mt-4 flex-row items-center justify-center gap-1.5 rounded-2xl bg-brand-indigo py-3.5"
-                >
-                  {savingQuestion ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <>
-                      <PlusCircle color="#FFFFFF" size={16} />
-                      <Text className="text-xs font-extrabold uppercase text-white">
-                        Add Question to Test
+                <View className="mt-4 flex-row gap-2">
+                  <Pressable
+                    disabled={savingQuestion}
+                    onPress={handleAddQuestion}
+                    className="flex-1 flex-row items-center justify-center gap-1.5 rounded-2xl bg-brand-indigo py-3.5"
+                  >
+                    {savingQuestion ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <PlusCircle color="#FFFFFF" size={16} />
+                        <Text className="text-xs font-extrabold uppercase text-white">
+                          {editingQuestionId
+                            ? 'Update Question'
+                            : 'Add Question to Test'}
+                        </Text>
+                      </>
+                    )}
+                  </Pressable>
+                  {editingQuestionId ? (
+                    <Pressable
+                      onPress={() => {
+                        setEditingQuestionId(null);
+                        setQText('');
+                        setQTextHi('');
+                        setQKeyConcept('');
+                        setOptA('');
+                        setOptB('');
+                        setOptC('');
+                        setOptD('');
+                        setQExplanation('');
+                        setQExplanationHi('');
+                      }}
+                      className="items-center justify-center rounded-2xl bg-slate-200 px-4 py-3.5"
+                    >
+                      <Text className="text-xs font-extrabold text-brand-ink">
+                        Cancel
                       </Text>
-                    </>
-                  )}
-                </Pressable>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {/* Existing Questions List (Admin / Teacher Can View, Edit Explanations & Delete) */}
+                {testQuestions.length > 0 ? (
+                  <View className="mt-5 border-t border-slate-200 pt-4">
+                    <Text className="mb-2.5 text-xs font-extrabold uppercase text-brand-muted">
+                      Saved Questions in This Test ({testQuestions.length})
+                    </Text>
+                    {testQuestions.map((rawQ, idx) => {
+                      const pq = parseMockQuestion(rawQ);
+                      return (
+                        <View
+                          key={rawQ.id}
+                          className="mb-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3"
+                        >
+                          <View className="flex-row items-start justify-between gap-2">
+                            <View className="flex-1">
+                              <Text className="text-[10px] font-extrabold uppercase text-brand-indigo">
+                                Q{rawQ.order_index || idx + 1} • {pq.sectionName}{' '}
+                                • Ans: {pq.correctOption}
+                              </Text>
+                              <Text
+                                numberOfLines={2}
+                                className="mt-1 text-xs font-bold text-brand-ink"
+                              >
+                                {pq.questionEn}
+                              </Text>
+                              <Text className="mt-0.5 text-[10px] font-semibold text-slate-500">
+                                {pq.explanationEn
+                                  ? 'Explanation added ✓'
+                                  : 'No explanation yet — tap Edit to add'}
+                              </Text>
+                            </View>
+                            <View className="flex-row gap-1.5">
+                              <Pressable
+                                onPress={() => handleStartEditQuestion(rawQ)}
+                                className="rounded-lg bg-indigo-100 px-2.5 py-1.5"
+                              >
+                                <Text className="text-[10px] font-extrabold text-brand-indigo">
+                                  Edit
+                                </Text>
+                              </Pressable>
+                              <Pressable
+                                onPress={() => void handleDeleteQuestion(rawQ.id)}
+                                className="h-7 w-7 items-center justify-center rounded-lg bg-red-100"
+                              >
+                                <Trash2 color="#D9232D" size={13} />
+                              </Pressable>
+                            </View>
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
               </View>
             ) : null}
           </>

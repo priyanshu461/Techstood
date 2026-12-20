@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -121,8 +122,8 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
     didInitialSeekRef.current = false;
     const el = videoElRef.current;
     if (!el || !videoUrl) return;
+    el.pause();
     el.src = videoUrl;
-    el.playbackRate = speed;
     el.load();
     void el
       .play()
@@ -133,7 +134,23 @@ const WebVodPlayer: React.FC<WebVodPlayerProps> = ({
       .catch(() => {
         setBuffering(false);
       });
-  }, [speed, videoUrl]);
+
+    // CRITICAL: Release previous video element cleanly so two classes never play audio together
+    return () => {
+      try {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      } catch {
+        // ignore
+      }
+    };
+  }, [videoUrl]);
+
+  useEffect(() => {
+    const el = videoElRef.current;
+    if (el) el.playbackRate = speed;
+  }, [speed]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -553,6 +570,7 @@ export default function CoursePlayerScreen() {
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
   const [playerStatus, setPlayerStatus] = useState<string>('loading');
   const [barWidth, setBarWidth] = useState(1);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
 
   const [downloadedMap, setDownloadedMap] = useState<
     Record<string, DownloadedNoteItem>
@@ -660,6 +678,11 @@ export default function CoursePlayerScreen() {
       subTime.remove();
       subStatus.remove();
       subRate.remove();
+      try {
+        player.pause();
+      } catch {
+        // ignore
+      }
     };
   }, [isWeb, player, reportProgress, resumeSeconds]);
 
@@ -820,6 +843,11 @@ export default function CoursePlayerScreen() {
   );
 
   const selectLesson = (lessonId: string) => {
+    try {
+      if (!isWeb) player.pause();
+    } catch {
+      // ignore
+    }
     setActiveSessionId('');
     setActiveLessonId(lessonId);
   };
@@ -1217,13 +1245,111 @@ export default function CoursePlayerScreen() {
               <Camera color="#FBBF24" size={15} />
             </Pressable>
             <Pressable
-              onPress={() => videoViewRef.current?.enterFullscreen()}
+              onPress={() => setNativeFullscreen(true)}
               className="h-8 w-8 items-center justify-center rounded-lg bg-slate-800"
             >
               <Maximize2 color="#FFFFFF" size={15} />
             </Pressable>
           </View>
         </View>
+
+        {/* Fullscreen Landscape Modal with Full Custom Controls (10s Back / Play-Pause / 10s Forward / Snap / Exit) */}
+        <Modal
+          visible={nativeFullscreen}
+          animationType="fade"
+          supportedOrientations={[
+            'landscape',
+            'landscape-left',
+            'landscape-right',
+            'portrait',
+          ]}
+          onRequestClose={() => setNativeFullscreen(false)}
+        >
+          <View className="flex-1 bg-black">
+            <VideoView
+              player={player}
+              contentFit="contain"
+              nativeControls={false}
+              allowsFullscreen={false}
+              style={{ flex: 1, width: '100%' }}
+            />
+            <WatermarkOverlay label={watermarkText} />
+            <View className="absolute bottom-0 left-0 right-0 bg-black/75 px-5 pb-6 pt-3">
+              <Pressable
+                onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+                onPress={(e) => {
+                  if (duration <= 0 || barWidth <= 0) return;
+                  const ratio = Math.max(
+                    0,
+                    Math.min(1, e.nativeEvent.locationX / barWidth),
+                  );
+                  player.currentTime = ratio * duration;
+                }}
+                className="py-2"
+              >
+                <View className="h-2 w-full overflow-hidden rounded-full bg-white/30">
+                  <View
+                    style={{ width: `${nativeProgressPct}%` }}
+                    className="h-full rounded-full bg-brand-crimson"
+                  />
+                </View>
+              </Pressable>
+
+              <View className="mt-1 flex-row items-center justify-between">
+                <Text className="text-xs font-bold text-white">
+                  {formatSeconds(currentTime)} / {formatSeconds(duration)}
+                </Text>
+
+                <View className="flex-row items-center gap-3">
+                  <Pressable
+                    onPress={() => player.seekBy(-10)}
+                    className="flex-row items-center gap-1 rounded-xl bg-white/20 px-3 py-2"
+                  >
+                    <RotateCcw color="#FFFFFF" size={16} />
+                    <Text className="text-xs font-extrabold text-white">10s</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => (isPlaying ? player.pause() : player.play())}
+                    className="h-11 w-11 items-center justify-center rounded-full bg-brand-crimson"
+                  >
+                    {isPlaying ? (
+                      <Pause color="#FFFFFF" size={20} />
+                    ) : (
+                      <Play color="#FFFFFF" size={20} />
+                    )}
+                  </Pressable>
+                  <Pressable
+                    onPress={() => player.seekBy(10)}
+                    className="flex-row items-center gap-1 rounded-xl bg-white/20 px-3 py-2"
+                  >
+                    <Text className="text-xs font-extrabold text-white">10s</Text>
+                    <RotateCw color="#FFFFFF" size={16} />
+                  </Pressable>
+                </View>
+
+                <View className="flex-row items-center gap-2">
+                  <Pressable
+                    onPress={() =>
+                      void handleSaveInAppSnap(
+                        undefined,
+                        Math.floor(currentTime),
+                      )
+                    }
+                    className="h-9 w-9 items-center justify-center rounded-xl bg-white/20"
+                  >
+                    <Camera color="#FBBF24" size={16} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setNativeFullscreen(false)}
+                    className="h-9 w-9 items-center justify-center rounded-xl bg-white/20"
+                  >
+                    <Minimize2 color="#FFFFFF" size={16} />
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          </View>
+        </Modal>
 
         <View className="mt-3 flex-row flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-2.5">
           <Text className="text-[11px] font-bold uppercase tracking-wider text-slate-400">

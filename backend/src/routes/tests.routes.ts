@@ -5,6 +5,7 @@ import { requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import type { Course } from '../types/index.js';
 import { isTeacherAssignedToCourse } from '../utils/courseAccess.js';
 import { isEnrollmentActiveAndValid } from '../utils/courseValidity.js';
+import { awardRewardServerSide } from './rewards.routes.js';
 
 export const testsRouter = Router();
 
@@ -289,9 +290,17 @@ testsRouter.post(
         return;
       }
 
+      const rewardResult = await awardRewardServerSide({
+        userId: user.id,
+        action: 'test_complete',
+        refId: access.test.id,
+        label: `Completed test: ${access.test.title}`,
+      }).catch(() => null);
+
       res.status(201).json({
         attempt: insertedAttempt,
         gradedQuestions: allQuestions,
+        rewardAwarded: rewardResult?.awarded ? rewardResult.pointsAdded : 0,
       });
     } catch (err) {
       next(err);
