@@ -60,6 +60,7 @@ import {
   getTestCategoryMeta,
   type TestCategory,
 } from '@/lib/testConfig';
+import { readAllTestDrafts, type MockTestDraft } from '@/lib/testDrafts';
 import {
   downloadLessonPdf,
   getDownloadedNotes,
@@ -151,6 +152,9 @@ export default function CourseDetailScreen() {
   const [curriculum, setCurriculum] = useState<CurriculumPreviewItem[]>([]);
   const [lessons, setLessons] = useState<RecordedLesson[]>([]);
   const [mockTests, setMockTests] = useState<MockTest[]>([]);
+  const [draftsByTest, setDraftsByTest] = useState<
+    Record<string, MockTestDraft>
+  >({});
   const [attemptByTest, setAttemptByTest] = useState<
     Record<string, MockAttempt>
   >({});
@@ -306,6 +310,7 @@ export default function CourseDetailScreen() {
       setCurriculum((previewRes.data as CurriculumPreviewItem[]) ?? []);
       const testsList = (testsRes.data as MockTest[]) ?? [];
       setMockTests(testsList);
+      void readAllTestDrafts(profile?.id).then(setDraftsByTest);
       setAttendedSessionIds(
         new Set((attendanceRes.data ?? []).map((a) => a.session_id)),
       );
@@ -1985,6 +1990,10 @@ export default function CourseDetailScreen() {
                 ) : (
                   filteredMockTests.map((t) => {
                     const attempt = attemptByTest[t.id];
+                    const draft = draftsByTest[t.id];
+                    const hasActiveDraft = Boolean(
+                      draft && draft.remainingSeconds > 0,
+                    );
                     const tMeta = extractTestMetadata(t);
                     const catMeta = getTestCategoryMeta(tMeta.category);
                     return (
@@ -2043,7 +2052,47 @@ export default function CourseDetailScreen() {
                           </Text>
                         ) : null}
 
-                        {attempt ? (
+                        {hasActiveDraft ? (
+                          <View className="mt-3 flex-row gap-2">
+                            <Pressable
+                              onPress={() =>
+                                router.push(
+                                  `/course/test/${t.id}?mode=resume`,
+                                )
+                              }
+                              className="flex-1 items-center rounded-xl bg-amber-500 py-2.5"
+                            >
+                              <Text className="text-xs font-extrabold uppercase text-white">
+                                Resume Test (Q {(draft?.currentIdx ?? 0) + 1} •{' '}
+                                {Math.max(
+                                  0,
+                                  Math.floor((draft?.remainingSeconds ?? 0) / 60),
+                                )}
+                                :{String(
+                                  Math.max(
+                                    0,
+                                    Math.floor(draft?.remainingSeconds ?? 0) % 60,
+                                  ),
+                                ).padStart(2, '0')}
+                                )
+                              </Text>
+                            </Pressable>
+                            {attempt ? (
+                              <Pressable
+                                onPress={() =>
+                                  router.push(
+                                    `/course/test/${t.id}?mode=analysis`,
+                                  )
+                                }
+                                className="flex-1 items-center rounded-xl border border-brand-indigo bg-indigo-50 py-2.5"
+                              >
+                                <Text className="text-xs font-extrabold uppercase text-brand-indigo">
+                                  Analysis
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
+                        ) : attempt ? (
                           <View className="mt-3 flex-row gap-2">
                             <Pressable
                               onPress={() =>

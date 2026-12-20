@@ -70,6 +70,7 @@ import {
   VALIDITY_PRESETS,
   extractValidityFromCourse,
   formatValidityLabel,
+  getEnrollmentValidityInfo,
 } from '@/lib/courseValidity';
 import { extractTestMetadata, getTestCategoryMeta } from '@/lib/testConfig';
 import { uploadImageAssetToBucket } from '@/lib/storageUpload';
@@ -133,6 +134,11 @@ export default function HomeScreen() {
   const [schemaMissingMsg, setSchemaMissingMsg] = useState<string | null>(null);
 
   const [enrolledIds, setEnrolledIds] = useState<Set<string>>(new Set());
+  const [latestEnrollment, setLatestEnrollment] = useState<{
+    course_id: string;
+    enrolled_at: string;
+    expires_at?: string | null;
+  } | null>(null);
   const [lessonCounts, setLessonCounts] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<FilterChip>('all');
@@ -517,12 +523,20 @@ export default function HomeScreen() {
         featuredTests: MockTest[];
         banners: HomeBanner[];
         enrolledIds: string[];
+        latestEnrollment?: {
+          course_id: string;
+          enrolled_at: string;
+          expires_at?: string | null;
+        } | null;
       }>(studentCacheKey);
       if (cachedHome) {
         setCourses(cachedHome.courses);
         setFeaturedTests(cachedHome.featuredTests);
         setHomeBanners(cachedHome.banners);
         setEnrolledIds(new Set(cachedHome.enrolledIds));
+        if (cachedHome.latestEnrollment !== undefined) {
+          setLatestEnrollment(cachedHome.latestEnrollment);
+        }
         setLoading(false);
       }
 
@@ -554,10 +568,17 @@ export default function HomeScreen() {
         profile?.id
           ? supabase
               .from('enrollments')
-              .select('course_id')
+              .select('course_id, enrolled_at, expires_at')
               .eq('user_id', profile.id)
               .eq('status', 'active')
-          : Promise.resolve({ data: [] as Array<{ course_id: string }> }),
+              .order('enrolled_at', { ascending: false })
+          : Promise.resolve({
+              data: [] as Array<{
+                course_id: string;
+                enrolled_at: string;
+                expires_at?: string | null;
+              }>,
+            }),
         api
           .get<{ lessonCounts: Record<string, number> }>(
             '/api/videos/course-counts',
@@ -585,9 +606,9 @@ export default function HomeScreen() {
 
       const nextCourses = (coursesRes.data as unknown as Course[]) ?? [];
       const nextBanners = (bannersRes.data as HomeBanner[]) ?? [];
-      const nextEnrolledIds = (enrollmentsRes.data ?? []).map(
-        (row) => row.course_id,
-      );
+      const enrollmentRows = enrollmentsRes.data ?? [];
+      const nextEnrolledIds = enrollmentRows.map((row) => row.course_id);
+      const nextLatestEnrollment = enrollmentRows[0] ?? null;
       setCourses(nextCourses);
       setLiveSessions((sessionsRes.data as unknown as LiveSession[]) ?? []);
       setHomeBanners(nextBanners);
@@ -600,6 +621,7 @@ export default function HomeScreen() {
       setFeaturedTests(prioritizedTests);
       setResumeItem(latestResume);
       setEnrolledIds(new Set(nextEnrolledIds));
+      setLatestEnrollment(nextLatestEnrollment);
       setLessonCounts(countsRes.lessonCounts ?? {});
 
       void writeFastCache(studentCacheKey, {
@@ -607,6 +629,7 @@ export default function HomeScreen() {
         featuredTests: prioritizedTests,
         banners: nextBanners,
         enrolledIds: nextEnrolledIds,
+        latestEnrollment: nextLatestEnrollment,
       });
     } finally {
       setLoading(false);
@@ -3666,7 +3689,7 @@ export default function HomeScreen() {
                 </View>
               ) : null}
             </View>
-          ) : (
+          ) : !latestEnrollment ? (
             <View className="mb-5 rounded-3xl bg-brand-ink p-5">
               <Text className="text-[10px] font-extrabold uppercase tracking-widest text-brand-saffron">
                 {appSettings?.platform_name || 'TechStood Learning'}
@@ -3684,7 +3707,108 @@ export default function HomeScreen() {
                 </Text>
               </Pressable>
             </View>
-          )}
+          ) : null}
+
+          {/* Dynamic Latest Purchased Course Card (shown once enrolled) */}
+          {(() => {
+            if (!latestEnrollment) return null;
+            const latestCourse = courses.find(
+              (c) => c.id === latestEnrollment.course_id,
+            );
+            if (!latestCourse) return null;
+            const validity = getEnrollmentValidityInfo({
+              courseValidityDays: latestCourse.validity_days,
+              courseDescription: latestCourse.description,
+              enrolledAt: latestEnrollment.enrolled_at,
+              expiresAt: latestEnrollment.expires_at,
+            });
+            const purchasedLabel = new Date(
+              latestEnrollment.enrolled_at,
+            ).toLocaleDateString('en-IN', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            });
+            return (
+              <View className="mb-5 overflow-hidden rounded-3xl border border-brand-border bg-white shadow-sm">
+                <View className="flex-row items-center gap-3.5 p-4">
+                  <View className="h-20 w-24 overflow-hidden rounded-2xl bg-brand-indigo">
+                    {latestCourse.thumbnail_url ? (
+                      <Image
+                        source={{ uri: latestCourse.thumbnail_url }}
+                        className="h-full w-full"
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View className="flex-1 items-center justify-center">
+                        <BookOpen color="#FFFFFF" size={24} />
+                      </View>
+                    )}
+                  </View>
+                  <View className="flex-1">
+                    <View className="flex-row flex-wrap items-center gap-1.5">
+                      <View className="rounded-full bg-emerald-50 px-2 py-0.5">
+                        <Text className="text-[9px] font-extrabold uppercase text-brand-success">
+                          Latest Purchased Course
+                        </Text>
+                      </View>
+                      <View
+                        className={`rounded-full px-2 py-0.5 ${
+                          validity.isExpired ? 'bg-red-50' : 'bg-indigo-50'
+                        }`}
+                      >
+                        <Text
+                          className={`text-[9px] font-extrabold ${
+                            validity.isExpired
+                              ? 'text-brand-crimson'
+                              : 'text-brand-indigo'
+                          }`}
+                        >
+                          {validity.badgeText}
+                        </Text>
+                      </View>
+                    </View>
+                    <Text
+                      numberOfLines={2}
+                      className="mt-1.5 text-base font-extrabold text-brand-ink"
+                    >
+                      {latestCourse.title}
+                    </Text>
+                    <Text className="mt-0.5 text-[11px] font-semibold text-brand-muted">
+                      Purchased on {purchasedLabel}
+                    </Text>
+                  </View>
+                </View>
+
+                <View className="flex-row items-center gap-2 border-t border-slate-100 bg-slate-50/70 px-4 py-3">
+                  <Pressable
+                    onPress={() =>
+                      router.push(
+                        `/course/${latestCourse.id}?tab=overview` as Href,
+                      )
+                    }
+                    className="flex-1 items-center rounded-xl bg-brand-crimson py-2.5"
+                  >
+                    <Text className="text-xs font-extrabold text-white">
+                      Open Overview →
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() =>
+                      router.push(
+                        `/course/${latestCourse.id}?tab=overview&showInvoice=1` as Href,
+                      )
+                    }
+                    className="items-center rounded-xl border border-brand-border bg-white px-4 py-2.5"
+                  >
+                    <Text className="text-xs font-extrabold text-brand-ink">
+                      Invoice
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            );
+          })()}
 
           {/* Continue Watching Incomplete Class Status Bar */}
           {resumeItem ? (

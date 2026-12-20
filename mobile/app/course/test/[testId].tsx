@@ -37,6 +37,11 @@ import { awardRewardPoints } from '@/lib/rewardsClient';
 import { supabase } from '@/lib/supabase';
 import { extractTestMetadata, getTestCategoryMeta } from '@/lib/testConfig';
 import {
+  clearTestDraft,
+  getTestDraft,
+  saveTestDraft,
+} from '@/lib/testDrafts';
+import {
   parseMockQuestion,
   type ExamLanguage,
   type ParsedMockQuestion,
@@ -84,6 +89,14 @@ const formatTimer = (seconds: number): string => {
     return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const formatClockTimer = (seconds: number): string => {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 };
 
 export default function MockTestExamScreen() {
@@ -283,6 +296,7 @@ export default function MockTestExamScreen() {
         setTimeTakenSeconds(elapsedSecs);
         setScorecardTab('analysis');
         setPhase('scorecard');
+        void clearTestDraft(profile?.id, test.id);
         await fetchAnalytics(test.id);
         void awardRewardPoints(
           'test_complete',
@@ -389,7 +403,28 @@ export default function MockTestExamScreen() {
     if (loading || !test || allQuestions.length === 0 || appliedInitialModeRef.current) {
       return;
     }
-    if (initialModeParam === 'reattempt') {
+    if (initialModeParam === 'resume') {
+      appliedInitialModeRef.current = true;
+      void (async () => {
+        const draft = await getTestDraft(profile?.id, test.id);
+        if (draft && draft.remainingSeconds > 0) {
+          submittedRef.current = false;
+          setAttemptMode('full');
+          setExamQuestions(allQuestions);
+          setAnswers(draft.answers ?? {});
+          setQuestionTimes(draft.questionTimes ?? {});
+          setMarkedReview(new Set(draft.markedReview ?? []));
+          setVisitedIds(new Set(draft.visitedIds ?? (allQuestions[0] ? [allQuestions[0].id] : [])));
+          setLanguage(draft.language ?? 'en');
+          setCurrentIdx(Math.min(draft.currentIdx ?? 0, Math.max(0, allQuestions.length - 1)));
+          setRemainingSeconds(draft.remainingSeconds);
+          setIsPaused(false);
+          setPhase('exam');
+        } else {
+          startExamSession('full');
+        }
+      })();
+    } else if (initialModeParam === 'reattempt') {
       appliedInitialModeRef.current = true;
       startExamSession('full');
     } else if (initialModeParam === 'analysis' && latestAttempt) {
@@ -399,6 +434,45 @@ export default function MockTestExamScreen() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allQuestions.length, initialModeParam, latestAttempt, loading, test]);
+
+  // Persist active exam progress so Pause/Exit & Resume never lose answers or time
+  const persistDraftNow = useCallback(async () => {
+    if (!test || phase !== 'exam' || submitting || submittedRef.current) return;
+    if (remainingSeconds <= 0) return;
+    await saveTestDraft(profile?.id, {
+      testId: test.id,
+      courseId: test.course_id,
+      title: test.title,
+      currentIdx,
+      answers,
+      markedReview: Array.from(markedReview),
+      visitedIds: Array.from(visitedIds),
+      questionTimes,
+      remainingSeconds,
+      language,
+      updatedAt: new Date().toISOString(),
+    });
+  }, [
+    answers,
+    currentIdx,
+    language,
+    markedReview,
+    phase,
+    profile?.id,
+    questionTimes,
+    remainingSeconds,
+    submitting,
+    test,
+    visitedIds,
+  ]);
+
+  useEffect(() => {
+    if (phase !== 'exam' || submitting || submittedRef.current) return;
+    const handle = setTimeout(() => {
+      void persistDraftNow();
+    }, 1200);
+    return () => clearTimeout(handle);
+  }, [answers, currentIdx, isPaused, language, markedReview, persistDraftNow, phase, submitting]);
 
   const navigateToQuestion = (idx: number) => {
     if (idx < 0 || idx >= examQuestions.length) return;
@@ -1960,81 +2034,67 @@ export default function MockTestExamScreen() {
       className="flex-1 bg-brand-paper"
       edges={['top', 'bottom']}
     >
-      {/* Official CBT Sticky Header */}
-      <View className="flex-row items-center justify-between border-b border-brand-border bg-brand-indigo px-4 py-3">
-        <View className="flex-1 pr-2">
+      {/* Testbook-style CBT Sticky Header (Light Theme) */}
+      <View className="flex-row items-center justify-between border-b border-brand-border bg-white px-3.5 py-2.5 shadow-sm">
+        <Pressable
+          onPress={() => {
+            setIsPaused(true);
+            void persistDraftNow();
+          }}
+          accessibilityLabel="Pause test"
+          className="h-9 w-9 items-center justify-center rounded-full border-2 border-slate-300 bg-slate-50"
+        >
+          {isPaused ? (
+            <Play color="#059669" size={16} fill="#059669" />
+          ) : (
+            <Pause color="#0F172A" size={16} />
+          )}
+        </Pressable>
+
+        <View className="mx-3 flex-1">
+          <Text
+            className={`text-sm font-extrabold tracking-wide ${
+              remainingSeconds <= 60
+                ? 'text-brand-crimson'
+                : remainingSeconds <= 300
+                  ? 'text-amber-600'
+                  : 'text-brand-ink'
+            }`}
+          >
+            {formatClockTimer(remainingSeconds)}
+          </Text>
           <Text
             numberOfLines={1}
-            className="text-xs font-extrabold text-white"
+            className="text-[11px] font-semibold text-slate-500"
           >
             {test.title}
             {attemptMode === 'wrong_skipped' ? ' (Reattempt)' : ''}
           </Text>
-          <Text className="text-[10px] font-semibold text-slate-300">
-            Q {currentIdx + 1} of {examQuestions.length} •{' '}
-            {currentQ?.sectionName ?? 'General'}
-          </Text>
         </View>
 
-        <View className="flex-row items-center gap-1.5">
-          {/* Language Cycle */}
+        <View className="flex-row items-center gap-2">
+          {/* Language Toggle E / अ */}
           <Pressable
             onPress={() =>
               setLanguage((l) =>
                 l === 'en' ? 'hi' : l === 'hi' ? 'both' : 'en',
               )
             }
-            className="rounded-xl bg-white/15 px-2.5 py-1.5"
+            accessibilityLabel="Switch language"
+            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5"
           >
-            <Text className="text-[11px] font-extrabold text-white">
-              {language === 'en' ? 'EN' : language === 'hi' ? 'HI' : 'EN+HI'}
+            <Text className="text-[11px] font-extrabold text-brand-ink">
+              {language === 'en' ? 'E / अ' : language === 'hi' ? 'हिन्दी' : 'E+अ'}
             </Text>
           </Pressable>
 
-          {/* Timer */}
-          <View
-            className={`flex-row items-center gap-1 rounded-xl px-2.5 py-1.5 ${
-              remainingSeconds <= 60
-                ? 'bg-brand-crimson'
-                : remainingSeconds <= 300
-                  ? 'bg-amber-600'
-                  : 'bg-white/15'
-            }`}
-          >
-            <Clock color="#FFFFFF" size={13} />
-            <Text className="text-xs font-extrabold text-white">
-              {formatTimer(remainingSeconds)}
-            </Text>
-          </View>
-
+          {/* Palette Icon */}
           <Pressable
-            onPress={() => setIsPaused((p) => !p)}
-            className="h-8 w-8 items-center justify-center rounded-xl bg-white/15"
+            onPress={() => setPaletteOpen(true)}
+            accessibilityLabel="Open question palette"
+            className="h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-slate-50"
           >
-            {isPaused ? (
-              <Play color="#34D399" size={14} />
-            ) : (
-              <Pause color="#FFFFFF" size={14} />
-            )}
-          </Pressable>
-
-          {!isDesktop ? (
-            <Pressable
-              onPress={() => setPaletteOpen(true)}
-              className="h-8 w-8 items-center justify-center rounded-xl bg-white/15"
-            >
-              <Grid color="#FFFFFF" size={15} />
-            </Pressable>
-          ) : null}
-
-          <Pressable
-            disabled={submitting}
-            onPress={() => setSubmitModalOpen(true)}
-            className="rounded-xl bg-brand-saffron px-3 py-1.5"
-          >
-            <Text className="text-xs font-extrabold text-brand-ink">
-              Submit
-            </Text>
+            <Grid color="#0F172A" size={17} />
           </Pressable>
         </View>
       </View>
@@ -2086,48 +2146,111 @@ export default function MockTestExamScreen() {
           contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
         >
           {isPaused ? (
-            <View className="items-center rounded-3xl border border-amber-300 bg-amber-50 p-8">
-              <Pause color="#B45309" size={32} />
-              <Text className="mt-3 text-base font-extrabold text-brand-ink">
+            <View className="items-center rounded-3xl border border-amber-200 bg-white p-7 shadow-sm">
+              <View className="h-14 w-14 items-center justify-center rounded-full bg-amber-50">
+                <Pause color="#B45309" size={28} />
+              </View>
+              <Text className="mt-3 text-lg font-extrabold text-brand-ink">
                 Test Paused
               </Text>
-              <Text className="mt-1 text-center text-xs text-slate-600">
-                Timer is paused. Resume when ready to continue.
+              <Text className="mt-1 text-center text-xs font-medium text-slate-500">
+                Progress auto-saved at Q {currentIdx + 1} of{' '}
+                {examQuestions.length} • {formatClockTimer(remainingSeconds)}{' '}
+                left
               </Text>
-              <Pressable
-                onPress={() => setIsPaused(false)}
-                className="mt-4 rounded-xl bg-brand-crimson px-5 py-2.5"
-              >
-                <Text className="text-xs font-extrabold uppercase text-white">
-                  Resume Test
-                </Text>
-              </Pressable>
+              <View className="mt-5 w-full max-w-xs gap-2.5">
+                <Pressable
+                  onPress={() => setIsPaused(false)}
+                  className="items-center rounded-xl bg-brand-crimson py-3"
+                >
+                  <Text className="text-xs font-extrabold uppercase tracking-wider text-white">
+                    Resume Test
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void (async () => {
+                      await persistDraftNow();
+                      router.back();
+                    })();
+                  }}
+                  className="items-center rounded-xl border border-brand-border bg-slate-50 py-3"
+                >
+                  <Text className="text-xs font-extrabold text-brand-ink">
+                    Pause & Save Exit
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    setIsPaused(false);
+                    setSubmitModalOpen(true);
+                  }}
+                  className="items-center rounded-xl border border-emerald-200 bg-emerald-50 py-3"
+                >
+                  <Text className="text-xs font-extrabold text-emerald-700">
+                    Submit Test Now
+                  </Text>
+                </Pressable>
+              </View>
             </View>
           ) : currentQ ? (
-            <View className="rounded-3xl border border-brand-border bg-white p-5 shadow-sm">
-              <View className="flex-row flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <Text className="text-[11px] font-extrabold uppercase text-brand-crimson">
-                  Question {currentIdx + 1} • {currentQ.sectionName}
-                </Text>
+            <View className="rounded-3xl border border-brand-border bg-white p-4 shadow-sm sm:p-5">
+              {/* Testbook-style Question Meta Bar */}
+              <View className="flex-row items-center justify-between border-b border-slate-100 pb-3">
                 <View className="flex-row items-center gap-2">
-                  <Text className="text-[11px] font-bold text-slate-500">
-                    Time: {formatTimer(questionTimes[currentQ.id] ?? 0)}
-                  </Text>
-                  <Text className="text-[11px] font-extrabold text-emerald-700">
-                    +{test.positive_marks} / -{test.negative_marks}
-                  </Text>
+                  <View className="h-7 min-w-[28px] items-center justify-center rounded-full bg-slate-800 px-1.5">
+                    <Text className="text-xs font-extrabold text-white">
+                      {currentIdx + 1}
+                    </Text>
+                  </View>
+                  <View className="h-4 w-px bg-slate-200" />
+                  <View className="flex-row items-center gap-1">
+                    <Clock color="#64748B" size={12} />
+                    <Text className="text-[11px] font-bold text-slate-600">
+                      {formatTimer(questionTimes[currentQ.id] ?? 0)}
+                    </Text>
+                  </View>
+                  <View className="rounded-md bg-emerald-50 px-2 py-0.5">
+                    <Text className="text-[11px] font-extrabold text-emerald-700">
+                      +{test.positive_marks}
+                    </Text>
+                  </View>
+                  <View className="rounded-md bg-red-50 px-2 py-0.5">
+                    <Text className="text-[11px] font-extrabold text-brand-crimson">
+                      -{test.negative_marks}
+                    </Text>
+                  </View>
                 </View>
+
+                <Pressable
+                  onPress={() =>
+                    setMarkedReview((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(currentQ.id)) next.delete(currentQ.id);
+                      else next.add(currentQ.id);
+                      return next;
+                    })
+                  }
+                  accessibilityLabel="Mark question for review"
+                  className="h-8 w-8 items-center justify-center rounded-full bg-slate-50"
+                >
+                  <Bookmark
+                    color={isMarked ? '#7C3AED' : '#64748B'}
+                    fill={isMarked ? '#7C3AED' : 'transparent'}
+                    size={16}
+                  />
+                </Pressable>
               </View>
 
               {(language === 'en' || language === 'both' || !currentQ.questionHi) ? (
-                <Text className="mt-3.5 text-base font-extrabold leading-6 text-brand-ink">
+                <Text className="mt-4 text-[15px] font-bold leading-6 text-brand-ink">
                   {currentQ.questionEn}
                 </Text>
               ) : null}
 
               {(language === 'hi' || language === 'both') &&
               currentQ.questionHi ? (
-                <Text className="mt-2 text-[15px] font-bold leading-6 text-slate-700">
+                <Text className="mt-2 text-[15px] font-semibold leading-6 text-slate-700">
                   {currentQ.questionHi}
                 </Text>
               ) : null}
@@ -2139,7 +2262,7 @@ export default function MockTestExamScreen() {
               ) : null}
 
               <View className="mt-5 gap-2.5">
-                {currentQ.options.map((opt) => {
+                {currentQ.options.map((opt, optIdx) => {
                   const selected = currentAnswer === opt.id;
                   const optDisplay =
                     language === 'hi' && opt.labelHi
@@ -2156,77 +2279,31 @@ export default function MockTestExamScreen() {
                           [currentQ.id]: opt.id,
                         }))
                       }
-                      className={`flex-row items-center gap-3 rounded-2xl border p-4 ${
+                      className={`flex-row items-center gap-3 rounded-xl border px-3.5 py-3.5 ${
                         selected
-                          ? 'border-brand-crimson bg-red-50'
-                          : 'border-brand-border bg-slate-50'
+                          ? 'border-brand-crimson bg-red-50/70'
+                          : 'border-slate-200 bg-white'
                       }`}
                     >
-                      <View
-                        className={`h-7 w-7 items-center justify-center rounded-full ${
-                          selected ? 'bg-brand-crimson' : 'bg-white'
+                      <Text
+                        className={`w-6 text-sm font-extrabold italic ${
+                          selected ? 'text-brand-crimson' : 'text-slate-400'
                         }`}
                       >
-                        <Text
-                          className={`text-xs font-extrabold ${
-                            selected ? 'text-white' : 'text-brand-ink'
-                          }`}
-                        >
-                          {opt.id}
-                        </Text>
-                      </View>
-                      <Text className="flex-1 text-sm font-semibold text-brand-ink">
+                        {optIdx + 1}.
+                      </Text>
+                      <Text
+                        className={`flex-1 text-sm leading-5 ${
+                          selected
+                            ? 'font-bold text-brand-ink'
+                            : 'font-semibold text-slate-700'
+                        }`}
+                      >
                         {optDisplay}
                       </Text>
                     </Pressable>
                   );
                 })}
-              </View>
-
-              <View className="mt-5 flex-row gap-2.5 border-t border-slate-100 pt-4">
-                <Pressable
-                  onPress={() => {
-                    setMarkedReview((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(currentQ.id)) next.delete(currentQ.id);
-                      else next.add(currentQ.id);
-                      return next;
-                    });
-                    if (currentIdx < examQuestions.length - 1) {
-                      navigateToQuestion(currentIdx + 1);
-                    }
-                  }}
-                  className={`flex-1 flex-row items-center justify-center gap-1.5 rounded-xl py-2.5 ${
-                    isMarked ? 'bg-purple-100' : 'bg-slate-100'
-                  }`}
-                >
-                  <Bookmark
-                    color={isMarked ? '#7C3AED' : '#475569'}
-                    size={14}
-                  />
-                  <Text
-                    className={`text-xs font-extrabold ${
-                      isMarked ? 'text-purple-800' : 'text-brand-ink'
-                    }`}
-                  >
-                    {isMarked ? 'Marked ✓' : 'Mark Review & Next'}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={() =>
-                    setAnswers((prev) => {
-                      const copy = { ...prev };
-                      delete copy[currentQ.id];
-                      return copy;
-                    })
-                  }
-                  className="rounded-xl bg-slate-100 px-4 py-2.5"
-                >
-                  <Text className="text-xs font-extrabold text-brand-muted">
-                    Clear
-                  </Text>
-                </Pressable>
               </View>
             </View>
           ) : null}

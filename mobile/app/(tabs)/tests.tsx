@@ -20,6 +20,7 @@ import {
 import { ResponsiveShell } from '@/components/ResponsiveShell';
 import { readFastCache, writeFastCache } from '@/lib/fastCache';
 import { supabase } from '@/lib/supabase';
+import { readAllTestDrafts, type MockTestDraft } from '@/lib/testDrafts';
 import {
   TEST_CATEGORY_OPTIONS,
   extractTestMetadata,
@@ -38,6 +39,13 @@ interface CachedTestsPayload {
   attemptsByTest: Record<string, MockAttempt>;
 }
 
+const formatDraftLeft = (secs: number) => {
+  const safe = Math.max(0, Math.floor(secs));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+};
+
 export default function MockTestsTabScreen() {
   const router = useRouter();
   const profile = useAuthStore((s) => s.profile);
@@ -51,6 +59,9 @@ export default function MockTestsTabScreen() {
   const [enrolledIds, setEnrolledIds] = useState<Set<string>>(new Set());
   const [attemptsByTest, setAttemptsByTest] = useState<
     Record<string, MockAttempt>
+  >({});
+  const [draftsByTest, setDraftsByTest] = useState<
+    Record<string, MockTestDraft>
   >({});
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | TestCategory>(
@@ -71,30 +82,32 @@ export default function MockTestsTabScreen() {
         setLoading(false);
       }
 
-      const [testsRes, coursesRes, enrollRes, attemptsRes] = await Promise.all([
-        supabase
-          .from('mock_tests')
-          .select('*')
-          .eq('is_published', true)
-          .order('created_at', { ascending: false })
-          .limit(60),
-        supabase.from('courses').select('id, title, price'),
-        profile?.id
-          ? supabase
-              .from('enrollments')
-              .select('course_id')
-              .eq('user_id', profile.id)
-              .eq('status', 'active')
-          : Promise.resolve({ data: [] as Array<{ course_id: string }> }),
-        profile?.id
-          ? supabase
-              .from('mock_attempts')
-              .select('*')
-              .eq('user_id', profile.id)
-              .order('submitted_at', { ascending: false })
-              .limit(100)
-          : Promise.resolve({ data: [] as MockAttempt[] }),
-      ]);
+      const [testsRes, coursesRes, enrollRes, attemptsRes, drafts] =
+        await Promise.all([
+          supabase
+            .from('mock_tests')
+            .select('*')
+            .eq('is_published', true)
+            .order('created_at', { ascending: false })
+            .limit(60),
+          supabase.from('courses').select('id, title, price'),
+          profile?.id
+            ? supabase
+                .from('enrollments')
+                .select('course_id')
+                .eq('user_id', profile.id)
+                .eq('status', 'active')
+            : Promise.resolve({ data: [] as Array<{ course_id: string }> }),
+          profile?.id
+            ? supabase
+                .from('mock_attempts')
+                .select('*')
+                .eq('user_id', profile.id)
+                .order('submitted_at', { ascending: false })
+                .limit(100)
+            : Promise.resolve({ data: [] as MockAttempt[] }),
+          readAllTestDrafts(profile?.id),
+        ]);
 
       const nextTests = (testsRes.data as MockTest[]) ?? [];
       const nextCourses: Record<
@@ -122,6 +135,7 @@ export default function MockTestsTabScreen() {
       setCoursesMap(nextCourses);
       setEnrolledIds(new Set(nextEnrolledArr));
       setAttemptsByTest(nextAttempts);
+      setDraftsByTest(drafts);
 
       void writeFastCache<CachedTestsPayload>(cacheKey, {
         tests: nextTests,
@@ -269,13 +283,19 @@ export default function MockTestsTabScreen() {
                   enrolledIds.has(t.course_id) ||
                   Number(courseInfo?.price ?? 0) === 0;
                 const attempt = attemptsByTest[t.id];
+                const draft = draftsByTest[t.id];
+                const hasActiveDraft = Boolean(draft && draft.remainingSeconds > 0);
 
                 return (
                   <Pressable
                     key={t.id}
                     onPress={() => {
                       if (canAttempt) {
-                        router.push(`/course/test/${t.id}` as Href);
+                        router.push(
+                          (hasActiveDraft
+                            ? `/course/test/${t.id}?mode=resume`
+                            : `/course/test/${t.id}`) as Href,
+                        );
                       } else {
                         router.push(`/course/${t.course_id}` as Href);
                       }
@@ -351,7 +371,38 @@ export default function MockTestsTabScreen() {
                         </View>
                       </View>
 
-                      {attempt && canAttempt ? (
+                      {hasActiveDraft && canAttempt ? (
+                        <View className="flex-row items-center gap-1.5">
+                          <Pressable
+                            onPress={() =>
+                              router.push(
+                                `/course/test/${t.id}?mode=resume` as Href,
+                              )
+                            }
+                            className="flex-row items-center gap-1 rounded-xl bg-amber-500 px-3 py-2"
+                          >
+                            <Play color="#FFFFFF" size={11} fill="#FFFFFF" />
+                            <Text className="text-[11px] font-extrabold text-white">
+                              Resume Test (Q {(draft?.currentIdx ?? 0) + 1} •{' '}
+                              {formatDraftLeft(draft?.remainingSeconds ?? 0)})
+                            </Text>
+                          </Pressable>
+                          {attempt ? (
+                            <Pressable
+                              onPress={() =>
+                                router.push(
+                                  `/course/test/${t.id}?mode=analysis` as Href,
+                                )
+                              }
+                              className="rounded-xl border border-brand-indigo bg-indigo-50 px-3 py-2"
+                            >
+                              <Text className="text-[11px] font-extrabold text-brand-indigo">
+                                Analysis
+                              </Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      ) : attempt && canAttempt ? (
                         <View className="flex-row items-center gap-1.5">
                           <Pressable
                             onPress={() =>
