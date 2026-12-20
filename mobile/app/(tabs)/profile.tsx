@@ -342,8 +342,7 @@ export default function ProfileScreen() {
             </View>
           ) : null}
 
-  
-  3az          {/* Attendance Summary */}
+          {/* Attendance Summary */}
           <View className="mt-4 flex-row gap-3">
             <View className="flex-1 rounded-2xl border border-brand-border bg-white p-4">
               <View className="flex-row items-center gap-1.5">
