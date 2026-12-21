@@ -4,6 +4,7 @@ import {
   Alert,
   BackHandler,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -168,6 +169,52 @@ export default function MockTestExamScreen() {
   answersRef.current = answers;
   const questionTimesRef = useRef(questionTimes);
   questionTimesRef.current = questionTimes;
+  const examQuestionsRef = useRef(examQuestions);
+  examQuestionsRef.current = examQuestions;
+  const navStateRef = useRef({
+    idx: 0,
+    total: 0,
+    isPaused: false,
+    phase: 'instructions' as ExamPhase,
+  });
+  navStateRef.current = {
+    idx: currentIdx,
+    total: examQuestions.length,
+    isPaused,
+    phase,
+  };
+
+  const swipeResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_evt, gesture) => {
+        if (navStateRef.current.phase !== 'exam' || navStateRef.current.isPaused) {
+          return false;
+        }
+        return (
+          Math.abs(gesture.dx) > 22 &&
+          Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.6
+        );
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        const { idx, total } = navStateRef.current;
+        if (gesture.dx < -55 && idx < total - 1) {
+          const nextIdx = idx + 1;
+          setCurrentIdx(nextIdx);
+          const q = examQuestionsRef.current[nextIdx];
+          if (q) {
+            setVisitedIds((prev) => new Set(prev).add(q.id));
+          }
+        } else if (gesture.dx > 55 && idx > 0) {
+          const prevIdx = idx - 1;
+          setCurrentIdx(prevIdx);
+          const q = examQuestionsRef.current[prevIdx];
+          if (q) {
+            setVisitedIds((prev) => new Set(prev).add(q.id));
+          }
+        }
+      },
+    }),
+  ).current;
 
   const fetchAnalytics = useCallback(async (id: string) => {
     try {
@@ -2161,7 +2208,7 @@ export default function MockTestExamScreen() {
       ) : null}
 
       {/* Main Split Workspace (Desktop has side Question Palette just like Testbook) */}
-      <View className="flex-1 flex-row">
+      <View className="flex-1 flex-row" {...swipeResponder.panHandlers}>
         <ScrollView
           className="flex-1"
           contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
@@ -2349,8 +2396,20 @@ export default function MockTestExamScreen() {
         ) : null}
       </View>
 
-      {/* Bottom Testbook 3-Button Action Bar: Mark & Next | Clear | Save & Next */}
+      {/* Bottom Testbook Action Bar: Prev (from Q2+) | Mark & Next | Clear | Save & Next */}
       <View className="flex-row items-center gap-2 border-t border-brand-border bg-white px-3 py-3">
+        {currentIdx > 0 ? (
+          <Pressable
+            onPress={() => navigateToQuestion(currentIdx - 1)}
+            accessibilityLabel="Previous question"
+            className="flex-row items-center justify-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3"
+          >
+            <ArrowLeft color="#0F172A" size={14} />
+            <Text className="text-[11px] font-extrabold text-brand-ink">
+              Prev
+            </Text>
+          </Pressable>
+        ) : null}
         {currentQ ? (
           <>
             <Pressable
