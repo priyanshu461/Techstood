@@ -417,15 +417,35 @@ export default function ProfileScreen() {
                 bg: 'bg-sky-50',
                 color: '#0284C7',
               },
+              ...(profile?.role === 'admin' || profile?.role === 'teacher'
+                ? [
+                    {
+                      title: 'Test Manager Hub',
+                      subtitle: 'Manage all mock & certification tests across batches',
+                      href: '/admin/tests',
+                      icon: Award,
+                      bg: 'bg-indigo-50',
+                      color: '#3730A3',
+                    },
+                  ]
+                : []),
               ...(profile?.role === 'admin'
                 ? [
                     {
-                      title: 'Certificate Designer',
-                      subtitle: 'Manage themes, content & authorized signatures',
+                      title: 'Certificate Center',
+                      subtitle: 'Internship certs, RHS logos, themes & QR verification',
                       href: '/admin/certificate-design',
                       icon: Award,
                       bg: 'bg-amber-50',
                       color: '#B45309',
+                    },
+                    {
+                      title: 'Fee & Revenue Center',
+                      subtitle: 'Live monthly collection timeline & receipts',
+                      href: '/admin/fees',
+                      icon: Award,
+                      bg: 'bg-emerald-50',
+                      color: '#059669',
                     },
                   ]
                 : []),

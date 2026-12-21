@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import {
+  Award,
   Bell,
   BookOpen,
   ClipboardCheck,
@@ -18,6 +19,7 @@ import {
   Gift,
   Globe,
   Home,
+  IndianRupee,
   LayoutDashboard,
   LogOut,
   MonitorDown,
@@ -166,12 +168,37 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   ];
 
   if (role === 'teacher' || role === 'admin') {
-    navItems.splice(2, 0, {
-      label: 'Faculty Studio',
-      href: '/studio',
-      activeMatch: (p) => p.includes('studio'),
-      icon: FileText,
-    });
+    navItems.splice(2, 0,
+      {
+        label: 'Faculty Studio',
+        href: '/studio',
+        activeMatch: (p) => p.includes('studio'),
+        icon: FileText,
+      },
+      {
+        label: 'Test Manager',
+        href: '/admin/tests',
+        activeMatch: (p) => p.includes('/admin/tests'),
+        icon: ClipboardCheck,
+      },
+    );
+  }
+
+  if (role === 'admin') {
+    navItems.splice(4, 0,
+      {
+        label: 'Certificate Center',
+        href: '/admin/certificate-design',
+        activeMatch: (p) => p.includes('certificate-design'),
+        icon: Award,
+      },
+      {
+        label: 'Fee & Revenue',
+        href: '/admin/fees',
+        activeMatch: (p) => p.includes('/admin/fees'),
+        icon: IndianRupee,
+      },
+    );
   }
 
   const secondaryItems: Array<{
